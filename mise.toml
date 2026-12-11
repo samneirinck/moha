@@ -1,2 +1,6 @@
 [tools]
 go = "1.27.4"
+
+[tasks.dev]
+description = "Run the local development server"
+run = "go run ./cmd/moha"
