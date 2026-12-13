@@ -1,4 +1,6 @@
 /moha
 /config.json
+/config.json.devices.json
 /.moha-*.json
 /data/
+/uploads/

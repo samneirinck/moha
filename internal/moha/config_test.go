@@ -26,8 +26,11 @@ func TestParseBroker(t *testing.T) {
 
 func TestConfigSources(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data", "config.json")
-	if cfg, err := loadConfig(path, config{}); err != nil || cfg.MQTTURL != "" {
-		t.Fatalf("missing config should start setup: %+v, %v", cfg, err)
+	if cfg, err := loadConfig(path, config{}); err != nil || cfg.MQTTURL != "mqtt://localhost:1883" {
+		t.Fatalf("missing config should use localhost: %+v, %v", cfg, err)
+	}
+	if cfg, err := loadConfig(path, config{MOVADeviceID: "123"}); err != nil || cfg.MQTTURL != defaultMQTTURL || cfg.MOVADeviceID != "123" {
+		t.Fatalf("robot ID override should work with localhost: %+v, %v", cfg, err)
 	}
 	saved := config{MQTTURL: "mqtt://saved"}
 	if err := saveConfig(path, saved); err != nil {
@@ -43,32 +46,24 @@ func TestConfigSources(t *testing.T) {
 	if cfg, err := loadConfig(path, config{}); err != nil || cfg != saved {
 		t.Fatalf("saved config not loaded: %+v, %v", cfg, err)
 	}
-	env := config{MQTTURL: "mqtt://env", MQTTTopicFilter: "sensors/#", MQTTForwardURL: "mqtt://destination"}
+	if cfg, err := loadConfig(path, config{MOVADeviceID: "123"}); err != nil || cfg.MQTTURL != saved.MQTTURL || cfg.MOVADeviceID != "123" {
+		t.Fatalf("robot ID override should preserve saved endpoint: %+v, %v", cfg, err)
+	}
+	env := config{MQTTURL: "mqtt://env", MOVADeviceID: "1234567890"}
 	if cfg, err := loadConfig(path, env); err != nil || cfg != env {
 		t.Fatalf("env config should win: %+v, %v", cfg, err)
 	}
 }
 
-func TestEventConfig(t *testing.T) {
-	const broker = "mqtt://source:1883"
-	for _, tc := range []struct {
-		filter, destination string
-		valid               bool
-	}{
-		{"", "", true},
-		{"sensors/+/temp", "", true},
-		{"sensors/#", "mqtt://other", true},
-		{"", "mqtt://other", false},
-		{"sensors/#/temp", "", false},
-		{"sensors/room+", "", false},
-		{"foo\x00bar", "", false},
-		{"$share/group/sensors/#", "", false},
-		{"#", "mqtt://user:pass@SOURCE:01883", false},
-		{"#", "mqtts://source:1883", false},
-	} {
-		cfg := config{MQTTURL: broker, MQTTTopicFilter: tc.filter, MQTTForwardURL: tc.destination}
-		if err := cfg.validate(); (err == nil) != tc.valid {
-			t.Errorf("validate filter %q, destination %q: %v", tc.filter, tc.destination, err)
+func TestMOVADeviceID(t *testing.T) {
+	for _, did := range []string{"", "123", "-123"} {
+		if err := (config{MQTTURL: "mqtt://broker", MOVADeviceID: did}).validate(); err != nil {
+			t.Errorf("valid MOVA ID %q rejected: %v", did, err)
+		}
+	}
+	for _, did := range []string{"+", "123/#", "../123", "123456789012345678901"} {
+		if err := (config{MQTTURL: "mqtt://broker", MOVADeviceID: did}).validate(); err == nil {
+			t.Errorf("invalid MOVA ID %q accepted", did)
 		}
 	}
 }

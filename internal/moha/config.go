@@ -12,22 +12,26 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 )
 
 const (
-	maxCAPEMBytes       = 64 << 10
-	maxTopicFilterBytes = 65535 // MQTT UTF-8 length field is 16 bits.
+	maxCAPEMBytes  = 64 << 10
+	defaultMQTTURL = "mqtt://localhost:1883"
 )
 
+var movaDIDPattern = regexp.MustCompile(`^-?[0-9]{1,20}$`)
+
 type config struct {
-	MQTTURL          string `json:"mqtt_url"`
-	MQTTCAPEM        string `json:"mqtt_ca_pem,omitempty"`
-	MQTTTopicFilter  string `json:"mqtt_topic_filter,omitempty"`
-	MQTTForwardURL   string `json:"mqtt_forward_url,omitempty"`
-	MQTTForwardCAPEM string `json:"mqtt_forward_ca_pem,omitempty"`
+	MQTTURL            string `json:"mqtt_url"`
+	MQTTCAPEM          string `json:"mqtt_ca_pem,omitempty"`
+	MOVADeviceID       string `json:"mova_device_id,omitempty"`
+	uploads            *uploadService
+	savedMapDir        string
+	valetudoMap        bool
+	publishSavedMapPNG bool
 }
 
 type brokerSettings struct {
@@ -62,46 +66,11 @@ func newBrokerSettings(rawURL, caPEM string) (brokerSettings, error) {
 }
 
 func (cfg config) validate() error {
-	source, err := cfg.broker()
-	if err != nil {
-		return err
+	if cfg.MOVADeviceID != "" && !movaDIDPattern.MatchString(cfg.MOVADeviceID) {
+		return errors.New("enter a numeric MOVA device ID from the robot's MQTT topic")
 	}
-	if cfg.MQTTTopicFilter != "" && !validTopicFilter(cfg.MQTTTopicFilter) {
-		return errors.New("enter an MQTT topic filter such as sensors/+/temperature or sensors/#")
-	}
-	if cfg.MQTTForwardURL == "" {
-		if cfg.MQTTForwardCAPEM != "" {
-			return errors.New("a destination CA certificate requires a destination broker URL")
-		}
-		return nil
-	}
-	if cfg.MQTTTopicFilter == "" {
-		return errors.New("a destination broker requires a source topic filter")
-	}
-	destination, err := newBrokerSettings(cfg.MQTTForwardURL, cfg.MQTTForwardCAPEM)
-	if err != nil {
-		return fmt.Errorf("destination broker: %w", err)
-	}
-	_, sourceAddress, _ := strings.Cut(source.endpoint, "://")
-	_, destinationAddress, _ := strings.Cut(destination.endpoint, "://")
-	if strings.EqualFold(sourceAddress, destinationAddress) {
-		return errors.New("the source and destination must be different brokers")
-	}
-	return nil
-}
-
-func validTopicFilter(filter string) bool {
-	if filter == "" || len(filter) > maxTopicFilterBytes || !utf8.ValidString(filter) ||
-		strings.ContainsRune(filter, 0) || strings.HasPrefix(filter, "$share/") {
-		return false
-	}
-	levels := strings.Split(filter, "/")
-	for i, level := range levels {
-		if strings.ContainsAny(level, "#+") && level != "+" && !(level == "#" && i == len(levels)-1) {
-			return false
-		}
-	}
-	return true
+	_, err := cfg.broker()
+	return err
 }
 
 // parseCAPEM accepts only public CA certificates, never private keys.
@@ -169,18 +138,19 @@ func parseBroker(raw string) (endpoint, username, password string, err error) {
 func loadConfig(path string, env config) (config, error) {
 	cfg := env
 	if env.MQTTURL == "" {
-		if env != (config{}) {
-			return config{}, errors.New("MQTT environment settings require MQTT_URL")
-		}
 		data, err := os.ReadFile(path)
 		switch {
 		case errors.Is(err, os.ErrNotExist):
-			return config{}, nil
+			cfg.MQTTURL = defaultMQTTURL
 		case err != nil:
 			return config{}, fmt.Errorf("read config: %w", err)
-		}
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			return config{}, errors.New("config must be a JSON object with an mqtt_url field")
+		default:
+			if err := json.Unmarshal(data, &cfg); err != nil {
+				return config{}, errors.New("config must be a JSON object with an mqtt_url field")
+			}
+			if env.MOVADeviceID != "" {
+				cfg.MOVADeviceID = env.MOVADeviceID
+			}
 		}
 	}
 	if err := cfg.validate(); err != nil {
@@ -190,6 +160,10 @@ func loadConfig(path string, env config) (config, error) {
 }
 
 func saveConfig(path string, cfg config) error {
+	return saveJSON(path, cfg)
+}
+
+func saveJSON(path string, value any) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
@@ -199,7 +173,7 @@ func saveConfig(path string, cfg config) error {
 		return err
 	}
 	defer os.Remove(file.Name())
-	encodeErr := json.NewEncoder(file).Encode(cfg)
+	encodeErr := json.NewEncoder(file).Encode(value)
 	closeErr := file.Close()
 	if err := errors.Join(encodeErr, closeErr); err != nil {
 		return err

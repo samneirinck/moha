@@ -35,8 +35,9 @@ func TestSetup(t *testing.T) {
 		return w
 	}
 
-	if w := get("/setup"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "multipart/form-data") || !strings.Contains(w.Body.String(), `name="mqtt_ca"`) {
-		t.Fatal("expected a setup form")
+	if w := get("/setup"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "multipart/form-data") ||
+		!strings.Contains(w.Body.String(), `name="mqtt_ca"`) || strings.Contains(w.Body.String(), `name="mova_device_id"`) {
+		t.Fatal("expected a broker setup form without a device ID field")
 	}
 	if w := get("/healthz"); w.Code != http.StatusOK {
 		t.Errorf("unconfigured web server should still be healthy, got %d", w.Code)
@@ -84,22 +85,16 @@ func TestSetupCAUpload(t *testing.T) {
 		if err := form.WriteField("mqtt_url", broker); err != nil {
 			t.Fatal(err)
 		}
-		for field, value := range map[string]string{
-			"mqtt_topic_filter": "sensors/#",
-			"mqtt_forward_url":  "mqtts://destination",
-		} {
-			if err := form.WriteField(field, value); err != nil {
-				t.Fatal(err)
-			}
+		// Old clients can still submit this field; it must not be persisted or used.
+		if err := form.WriteField("mova_device_id", "123"); err != nil {
+			t.Fatal(err)
 		}
-		for field, pem := range map[string]string{"mqtt_ca": contents, "mqtt_forward_ca": caPEM} {
-			part, err := form.CreateFormFile(field, "broker-ca.pem")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := io.WriteString(part, pem); err != nil {
-				t.Fatal(err)
-			}
+		part, err := form.CreateFormFile("mqtt_ca", "broker-ca.pem")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(part, contents); err != nil {
+			t.Fatal(err)
 		}
 		if err := form.Close(); err != nil {
 			t.Fatal(err)
@@ -128,10 +123,7 @@ func TestSetupCAUpload(t *testing.T) {
 		}
 	}
 
-	want := config{
-		MQTTURL: broker, MQTTCAPEM: caPEM,
-		MQTTTopicFilter: "sensors/#", MQTTForwardURL: "mqtts://destination", MQTTForwardCAPEM: caPEM,
-	}
+	want := config{MQTTURL: broker, MQTTCAPEM: caPEM}
 	select {
 	case cfg := <-app.ready:
 		if cfg != want {

@@ -32,7 +32,7 @@ var page = template.Must(template.New("page").Parse(`<!doctype html>
   <h1>Moha</h1>
   {{if .Configured}}
     <p>MQTT: {{if .Online}}connected{{else}}waiting for broker{{end}}.</p>
-    <p>When connected, Moha publishes a connectivity sensor to Home Assistant.</p>
+    <p>Moha publishes discovered MOVA devices to Home Assistant.</p>
   {{else}}
     <p>Set up an MQTT broker to discover Moha in Home Assistant.</p>
     {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
@@ -43,17 +43,7 @@ var page = template.Must(template.New("page").Parse(`<!doctype html>
       <label for="mqtt_ca">Broker CA certificate (optional)</label>
       <input id="mqtt_ca" name="mqtt_ca" type="file" accept=".pem,.crt,.cer" aria-describedby="ca-help">
       <p id="ca-help">For an <code>mqtts://</code> broker with a private CA, upload its public PEM certificate (max 64 KiB). Do not upload a private key. Leave blank to use the system trust store.</p>
-      <fieldset>
-        <legend>Receive and forward events (optional)</legend>
-        <label for="mqtt_topic_filter">Source topic filter</label>
-        <input id="mqtt_topic_filter" name="mqtt_topic_filter" placeholder="sensors/#" aria-describedby="filter-help">
-        <p id="filter-help">Use a narrow filter. Leave blank for Home Assistant discovery only.</p>
-        <label for="mqtt_forward_url">Destination broker URL</label>
-        <input id="mqtt_forward_url" name="mqtt_forward_url" type="password" placeholder="mqtt://other-broker:1883" autocomplete="off" maxlength="2048" aria-describedby="forward-help">
-        <p id="forward-help">Leave blank for local handling only. Forward to a different broker, and don't route these topics back to the source. Forwarding has no durable queue.</p>
-        <label for="mqtt_forward_ca">Destination CA certificate (optional)</label>
-        <input id="mqtt_forward_ca" name="mqtt_forward_ca" type="file" accept=".pem,.crt,.cer">
-      </fieldset>
+      <p>Moha discovers supported robots automatically from live MQTT traffic.</p>
       <button type="submit">Save and connect</button>
     </form>
   {{end}}
@@ -99,12 +89,12 @@ func (app *webApp) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	const maxSetupBytes = 2*maxCAPEMBytes + maxTopicFilterBytes + (16 << 10)
+	const maxSetupBytes = maxCAPEMBytes + (16 << 10)
 	r.Body = http.MaxBytesReader(w, r.Body, maxSetupBytes)
 	if err := r.ParseMultipartForm(maxSetupBytes); err != nil && !errors.Is(err, http.ErrNotMultipart) {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			app.render(w, http.StatusRequestEntityTooLarge, false, "Setup upload is too large. Each CA file is limited to 64 KiB.")
+			app.render(w, http.StatusRequestEntityTooLarge, false, "Setup upload is too large. The CA file is limited to 64 KiB.")
 		} else {
 			app.render(w, http.StatusBadRequest, false, "Invalid setup form.")
 		}
@@ -113,20 +103,13 @@ func (app *webApp) setup(w http.ResponseWriter, r *http.Request) {
 	if r.MultipartForm != nil {
 		defer r.MultipartForm.RemoveAll()
 	}
-	cfg := config{
-		MQTTURL:         strings.TrimSpace(r.PostForm.Get("mqtt_url")),
-		MQTTTopicFilter: r.PostForm.Get("mqtt_topic_filter"),
-		MQTTForwardURL:  strings.TrimSpace(r.PostForm.Get("mqtt_forward_url")),
-	}
-	var err error
-	cfg.MQTTCAPEM, err = readCAUpload(r, "mqtt_ca")
-	if err == nil {
-		cfg.MQTTForwardCAPEM, err = readCAUpload(r, "mqtt_forward_ca")
-	}
+	cfg := config{MQTTURL: strings.TrimSpace(r.PostForm.Get("mqtt_url"))}
+	ca, err := readCAUpload(r, "mqtt_ca")
 	if err != nil {
 		app.render(w, http.StatusBadRequest, false, err.Error())
 		return
 	}
+	cfg.MQTTCAPEM = ca
 	if err := cfg.validate(); err != nil {
 		app.render(w, http.StatusBadRequest, false, err.Error())
 		return

@@ -8,8 +8,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
-	"sync"
 	"time"
 )
 
@@ -21,47 +21,61 @@ func Run(ctx context.Context) error {
 		return errors.New("MOHA_DEVICE_ID must be 1–23 letters, digits, underscores or hyphens")
 	}
 	cfg, err := loadConfig(path, config{
-		MQTTURL:         os.Getenv("MQTT_URL"),
-		MQTTTopicFilter: os.Getenv("MQTT_TOPIC_FILTER"),
-		MQTTForwardURL:  os.Getenv("MQTT_FORWARD_URL"),
+		MQTTURL:      os.Getenv("MQTT_URL"),
+		MOVADeviceID: os.Getenv("MOVA_DEVICE_ID"),
 	})
 	if err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp", envOr("HTTP_ADDR", ":8080"))
+	uploadDir := filepath.Join(filepath.Dir(path), "uploads")
+	cfg.uploads, err = newUploadService(os.Getenv("MOVA_UPLOAD_BASE_URL"), uploadDir)
+	cfg.valetudoMap = os.Getenv("MOVA_PUBLISH_VALETUDO_MAP") == "1"
+	cfg.publishSavedMapPNG = os.Getenv("MOVA_PUBLISH_MAP") == "1"
+	cfg.savedMapDir = uploadDir
 	if err != nil {
 		return err
 	}
-	return serve(ctx, listener, cfg, path, id)
+	addr := envOr("HTTP_ADDR", ":8080")
+	return serve(ctx, func(ctx context.Context) (net.Listener, error) {
+		return (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+	}, cfg, path, id)
 }
 
-func serve(ctx context.Context, listener net.Listener, cfg config, path, id string) error {
-	app := &webApp{configPath: path, ready: make(chan config, 1)}
-	if cfg.MQTTURL != "" {
-		app.configured = true
-		app.ready <- cfg
-	}
+func serve(ctx context.Context, listen func(context.Context) (net.Listener, error), cfg config, path, id string) error {
+	app := &webApp{configPath: path, ready: make(chan config, 1), configured: cfg.MQTTURL != ""}
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	mqttDone := make(chan struct{})
 	go func() {
 		defer close(mqttDone)
-		select {
-		case cfg := <-app.ready:
-			var workers sync.WaitGroup
-			if cfg.MQTTTopicFilter != "" {
-				workers.Go(func() { runEvents(ctx, cfg, id, handleMQTTEvent) })
+		mqttConfig := cfg
+		if mqttConfig.MQTTURL == "" {
+			// Only first-run setup needs to wait for settings from HTTP.
+			select {
+			case mqttConfig = <-app.ready:
+				// Web setup supplies broker settings only; keep any startup default.
+				mqttConfig.MOVADeviceID = cfg.MOVADeviceID
+				mqttConfig.uploads = cfg.uploads
+				mqttConfig.savedMapDir = cfg.savedMapDir
+				mqttConfig.valetudoMap = cfg.valetudoMap
+				mqttConfig.publishSavedMapPNG = cfg.publishSavedMapPNG
+			case <-ctx.Done():
+				return
 			}
-			runMQTT(ctx, cfg, id, &app.online)
-			cancel()
-			workers.Wait()
-		case <-ctx.Done():
 		}
+		runMQTT(ctx, mqttConfig, id, path+".devices.json", &app.online)
 	}()
 
+	handler := app.handler()
+	if cfg.uploads != nil {
+		mux := http.NewServeMux()
+		mux.Handle("/uploads/{token}", cfg.uploads)
+		mux.Handle("/", handler)
+		handler = mux
+	}
 	srv := &http.Server{
-		Handler:           app.handler(),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -69,8 +83,15 @@ func serve(ctx context.Context, listener net.Listener, cfg config, path, id stri
 	}
 	httpDone := make(chan error, 1)
 	go func() {
-		slog.Info("starting web server", "address", listener.Addr())
-		httpDone <- srv.Serve(listener)
+		listener, err := listen(ctx)
+		if err == nil {
+			slog.Info("starting web server", "address", listener.Addr())
+			err = srv.Serve(listener)
+		}
+		if errors.Is(err, http.ErrServerClosed) || errors.Is(err, context.Canceled) {
+			err = nil
+		}
+		httpDone <- err
 	}()
 
 	var err error
@@ -80,8 +101,7 @@ func serve(ctx context.Context, listener net.Listener, cfg config, path, id stri
 	case <-ctx.Done():
 		shutdown, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancelShutdown()
-		err = srv.Shutdown(shutdown)
-		<-httpDone
+		err = errors.Join(srv.Shutdown(shutdown), <-httpDone)
 	}
 	<-mqttDone
 	return err
