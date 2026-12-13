@@ -14,7 +14,7 @@ Moha connects MOVA and Dreame robots to Home Assistant through a local MQTT brok
 
 ## Quick start
 
-1. Enable MQTT discovery in Home Assistant and [connect your robot to the same broker](docs/guide.md#mosquitto-setup-for-mova). Moha does not redirect robot traffic for you.
+1. Enable MQTT discovery in Home Assistant and [connect your robot to the same broker](docs/setup.md). Moha does not redirect robot traffic for you.
 2. With Go installed, run this from the repository root, replacing `broker.local` with your broker's address:
 
    ```sh
@@ -23,9 +23,9 @@ Moha connects MOVA and Dreame robots to Home Assistant through a local MQTT brok
 
 3. Open **Settings → Devices & services → MQTT** in Home Assistant. Each robot appears as a separate device after Moha receives its first message.
 
-**Privacy:** Moha saves unhandled robot messages locally by default. These files can contain sensitive data. Set `MOHA_CAPTURE=off` to disable [message capture](docs/guide.md#robot-message-capture).
+**Privacy:** Moha saves unhandled robot messages locally by default. These files can contain sensitive data. Set `MOHA_CAPTURE=off` to disable [message capture](docs/capture.md).
 
 ## Learn more
 
-- [Configuration and controls](docs/guide.md#connect-moha) · [Maps](docs/guide.md#local-v50-map-uploads-optional) · [Robot CLI](docs/guide.md#robot-cli)
-- [Adding robots and features](docs/guide.md#adding-robots-and-features) · [Testing without hardware](docs/guide.md#testing-without-hardware)
+- [MQTT setup](docs/setup.md) · [Controls](docs/controls.md) · [Maps](docs/maps.md)
+- [Robot CLI](docs/cli.md) · [Message capture](docs/capture.md) · [Development and testing](docs/development.md)
