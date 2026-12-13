@@ -9,17 +9,17 @@ import (
 	"time"
 )
 
-var vacuumInitialKeys = []propertyKey{{2, 1}, {2, 2}, {3, 1}, {3, 2}, {4, 7}, {4, 25}}
+var baseVacuumPropertyKeys = []propertyKey{{2, 1}, {2, 2}, {3, 1}, {3, 2}, {4, 7}, {4, 25}}
 
-const initialReadDelay = 4 * time.Second // Give the robot time to subscribe to /ctrl/ after connecting.
+const startupReadDelay = 4 * time.Second // Give the robot time to subscribe to /ctrl/ after connecting.
 
-type initialProperties struct {
-	did     string
+type startupPropertyRead struct {
+	robotID string
 	updates []publication
 }
 
-func readInitialVacuum(ctx context.Context, cfg config, robot movaRobot, results chan<- initialProperties) {
-	timer := time.NewTimer(initialReadDelay)
+func readStartupProperties(ctx context.Context, cfg config, robot robotIdentity, results chan<- startupPropertyRead) {
+	timer := time.NewTimer(startupReadDelay)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
@@ -27,26 +27,26 @@ func readInitialVacuum(ctx context.Context, cfg config, robot movaRobot, results
 	case <-timer.C:
 	}
 	var updates []publication
-	for batch := range slices.Chunk(initialKeys(robot), 12) {
+	for batch := range slices.Chunk(startupPropertyKeys(robot), 12) {
 		requestCtx, cancel := context.WithTimeout(ctx, movaCommandTimeout)
 		result, err := readMOVAProperties(requestCtx, cfg, batch)
 		cancel()
 		if err != nil && ctx.Err() == nil {
-			slog.Warn("initial vacuum property read incomplete", "device_id", robot.did, "error", err)
+			slog.Warn("initial vacuum property read incomplete", "device_id", robot.robotID, "error", err)
 		}
-		updates = append(updates, initialVacuumUpdates(robot, result)...)
+		updates = append(updates, propertyReadStateUpdates(robot, result)...)
 		if len(result) == 0 || ctx.Err() != nil {
 			break
 		}
 	}
 	select {
-	case results <- initialProperties{cfg.MOVADeviceID, updates}:
+	case results <- startupPropertyRead{cfg.RobotID, updates}:
 	case <-ctx.Done():
 	}
 }
 
-func initialKeys(robot movaRobot) []propertyKey {
-	keys := slices.Clone(vacuumInitialKeys)
+func startupPropertyKeys(robot robotIdentity) []propertyKey {
+	keys := slices.Clone(baseVacuumPropertyKeys)
 	profile := robot.profile()
 	for _, s := range profile.sensors {
 		keys = append(keys, propertyKey{s.siid, s.piid})
@@ -60,7 +60,7 @@ func initialKeys(robot movaRobot) []propertyKey {
 	return keys
 }
 
-func initialVacuumUpdates(robot movaRobot, result json.RawMessage) []publication {
+func propertyReadStateUpdates(robot robotIdentity, result json.RawMessage) []publication {
 	// Decode each entry separately so one unsupported property cannot hide the others.
 	var rawItems []json.RawMessage
 	if json.Unmarshal(result, &rawItems) != nil {
@@ -68,14 +68,9 @@ func initialVacuumUpdates(robot movaRobot, result json.RawMessage) []publication
 	}
 	var updates []publication
 	for _, raw := range rawItems {
-		var item struct {
-			propertyKey
-			DID   json.Number     `json:"did"`
-			Value json.RawMessage `json:"value"`
-			Code  *int            `json:"code"`
-		}
+		var item robotPropertyValue
 		if json.Unmarshal(raw, &item) != nil || item.Code == nil || *item.Code != 0 || item.Value == nil ||
-			(item.DID != "" && item.DID != json.Number(robot.did)) {
+			(item.RobotID != "" && item.RobotID != json.Number(robot.robotID)) {
 			continue
 		}
 		if update, ok := robot.propertyUpdate(item.propertyKey, item.Value); ok {
@@ -85,7 +80,7 @@ func initialVacuumUpdates(robot movaRobot, result json.RawMessage) []publication
 	return updates
 }
 
-func (robot movaRobot) propertyUpdate(key propertyKey, raw json.RawMessage) (publication, bool) {
+func (robot robotIdentity) propertyUpdate(key propertyKey, raw json.RawMessage) (publication, bool) {
 	profile := robot.profile()
 	for _, setting := range profile.settings {
 		if key == setting.property {
@@ -93,7 +88,7 @@ func (robot movaRobot) propertyUpdate(key propertyKey, raw json.RawMessage) (pub
 			if !ok {
 				return publication{}, false
 			}
-			return publication{movaStateTopic(robot.did, setting.key), label, true}, true
+			return publication{robotStateTopic(robot.robotID, setting.key), label, true}, true
 		}
 	}
 	if profile.packedCleaningMode && key == cleaningGroupKey {
@@ -101,7 +96,7 @@ func (robot movaRobot) propertyUpdate(key propertyKey, raw json.RawMessage) (pub
 		if !ok {
 			return publication{}, false
 		}
-		return publication{movaStateTopic(robot.did, vacuumCleaningMode), v50CleaningModes[group&3], true}, true
+		return publication{robotStateTopic(robot.robotID, vacuumCleaningMode), v50CleaningModes[group&3], true}, true
 	}
 	for _, s := range profile.sensors {
 		if key == (propertyKey{s.siid, s.piid}) {
@@ -109,17 +104,17 @@ func (robot movaRobot) propertyUpdate(key propertyKey, raw json.RawMessage) (pub
 			if !ok {
 				return publication{}, false
 			}
-			return publication{movaStateTopic(robot.did, s.key), v, true}, true
+			return publication{robotStateTopic(robot.robotID, s.key), v, true}, true
 		}
 	}
 	var value *int
 	if json.Unmarshal(raw, &value) != nil || value == nil {
 		return publication{}, false
 	}
-	return vacuumPropertyUpdate(robot.did, key, *value)
+	return vacuumPropertyUpdate(robot.robotID, key, *value)
 }
 
-func vacuumPropertyUpdate(did string, key propertyKey, value int) (publication, bool) {
+func vacuumPropertyUpdate(robotID string, key propertyKey, value int) (publication, bool) {
 	var entity, payload string
 	switch key {
 	case propertyKey{2, 1}:
@@ -149,5 +144,5 @@ func vacuumPropertyUpdate(did string, key propertyKey, value int) (publication, 
 	if payload == "" {
 		return publication{}, false
 	}
-	return publication{movaStateTopic(did, entity), payload, true}, true
+	return publication{robotStateTopic(robotID, entity), payload, true}, true
 }

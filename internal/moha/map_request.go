@@ -46,7 +46,7 @@ func requestSavedMap(ctx context.Context, cfg config) (json.RawMessage, error) {
 }
 
 func sendMapRequest(ctx context.Context, cfg config, input string) (json.RawMessage, error) {
-	return callMOVA(ctx, cfg, "action", actionRequest{DID: cfg.MOVADeviceID, SIID: 6, AIID: 1, In: []actionInput{{PIID: 2, Value: input}}})
+	return callMOVA(ctx, cfg, "action", actionRequest{RobotID: cfg.RobotID, SIID: 6, AIID: 1, In: []actionInput{{PIID: 2, Value: input}}})
 }
 
 func pollMap(ctx context.Context, delay time.Duration, send func(context.Context, int64) (json.RawMessage, error)) (json.RawMessage, error) {

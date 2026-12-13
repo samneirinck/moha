@@ -25,15 +25,17 @@ import (
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/mosquitto"
+
+	"moha/internal/broker"
 )
 
 func TestMQTTIntegration(t *testing.T) {
 	brokerURL := integrationBroker(t, "MOHA_TEST_MQTT_URL")
 	id := "moha-it-" + strings.ToLower(rand.Text()[:12])
-	did := strconv.FormatInt(time.Now().UnixNano(), 10)
+	robotID := strconv.FormatInt(time.Now().UnixNano(), 10)
 
 	ha := eventTestClient(t, brokerURL, "ha-legacy")
-	buttonTopic := findRobotCommandTopic(did)
+	buttonTopic := findRobotCommandTopic(robotID)
 	waitMQTTToken(t, ha.Publish(buttonTopic, 1, true, findRobotPress)) // stale before Moha connects
 	t.Cleanup(func() { waitMQTTToken(t, ha.Publish(buttonTopic, 1, true, "")) })
 	legacyTopic := "homeassistant/binary_sensor/" + id + "_connectivity/config"
@@ -54,7 +56,7 @@ func TestMQTTIntegration(t *testing.T) {
 	var serveErr error
 	go func() {
 		defer close(done)
-		serveErr = serve(ctx, func(context.Context) (net.Listener, error) {
+		serveErr = serveHTTPAndMQTT(ctx, func(context.Context) (net.Listener, error) {
 			return listener, nil
 		}, config{}, path, id)
 	}()
@@ -84,7 +86,7 @@ func TestMQTTIntegration(t *testing.T) {
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
 		t.Fatalf("setup returned %s, want redirect to /", resp.Status)
 	}
-	if saved, err := loadConfig(path, config{}); err != nil || saved.MQTTURL != brokerURL || saved.MOVADeviceID != "" {
+	if saved, err := loadConfig(path, config{}); err != nil || saved.MQTTURL != brokerURL || saved.RobotID != "" {
 		t.Fatal("setup did not persist the broker URL")
 	}
 
@@ -92,38 +94,38 @@ func TestMQTTIntegration(t *testing.T) {
 	if msg := awaitEvent(t, legacy); len(msg.Payload()) != 0 {
 		t.Fatalf("expected legacy discovery removal, got %q", msg.Payload())
 	}
-	checkMOVAPublications(t, brokerURL, did)
+	checkMOVAPublications(t, brokerURL, robotID)
 	checkAdditionalRobots(t, brokerURL)
 	t.Run("simulated fleet", func(t *testing.T) { checkSimulatedFleet(t, brokerURL) })
 	checkAvailability(t, brokerURL, id, "online")
 	stop()
 	checkAvailability(t, brokerURL, id, "offline")
-	checkKnownRobotAfterRestart(t, brokerURL, id, path+".devices.json", did)
+	checkKnownRobotAfterRestart(t, brokerURL, id, path+".devices.json", robotID)
 }
 
 func TestPropertiesCLIIntegration(t *testing.T) {
 	brokerURL := integrationBroker(t, "MOHA_TEST_MQTT_URL")
 	t.Setenv("MQTT_URL", brokerURL)
-	did := strconv.FormatInt(time.Now().UnixNano(), 10)
+	robotID := strconv.FormatInt(time.Now().UnixNano(), 10)
 	robot := eventTestClient(t, brokerURL, "robot")
 	commands := make(chan mqtt.Message, 1)
-	waitMQTTToken(t, robot.Subscribe("/ctrl/"+did+"/", 1, func(_ mqtt.Client, msg mqtt.Message) { commands <- msg }))
+	waitMQTTToken(t, robot.Subscribe("/ctrl/"+robotID+"/", 1, func(_ mqtt.Client, msg mqtt.Message) { commands <- msg }))
 
 	done := make(chan error, 1)
 	var stdout bytes.Buffer
 	go func() {
-		done <- RunCLI(t.Context(), []string{"--device", did, "get", "3.1"}, &stdout, io.Discard)
+		done <- RunCLI(t.Context(), []string{"--device", robotID, "get", "3.1"}, &stdout, io.Discard)
 	}()
 	msg := awaitEvent(t, commands)
 	var req movaEnvelope[[]propertyRequest]
 	if err := json.Unmarshal(msg.Payload(), &req); err != nil {
 		t.Fatal(err)
 	}
-	if msg.Retained() || req.DID != did || req.ID == 0 || req.MID == 0 || req.Method != "get_properties" || req.From != "userIot" ||
-		len(req.Params) != 1 || req.Params[0] != (propertyRequest{did, propertyKey{3, 1}}) {
+	if msg.Retained() || req.RobotID != robotID || req.ID == 0 || req.MID == 0 || req.Method != "get_properties" || req.From != "userIot" ||
+		len(req.Params) != 1 || req.Params[0] != (propertyRequest{robotID, propertyKey{3, 1}}) {
 		t.Fatalf("unexpected properties request: %s", msg.Payload())
 	}
-	topic := "/recv/" + did + "/uid/model/eu/"
+	topic := "/recv/" + robotID + "/uid/model/eu/"
 	for _, reply := range []struct{ id, value int }{{req.ID + 1, 0}, {req.ID, 87}} {
 		payload := fmt.Sprintf(`{"id":%d,"data":{"result":[{"siid":3,"piid":1,"value":%d,"code":0}]}}`, reply.id, reply.value)
 		waitMQTTToken(t, robot.Publish(topic, 1, false, payload))
@@ -139,10 +141,10 @@ func TestPropertiesCLIIntegration(t *testing.T) {
 func TestActionsCLIIntegration(t *testing.T) {
 	brokerURL := integrationBroker(t, "MOHA_TEST_MQTT_URL")
 	t.Setenv("MQTT_URL", brokerURL)
-	did := strconv.FormatInt(time.Now().UnixNano(), 10)
+	robotID := strconv.FormatInt(time.Now().UnixNano(), 10)
 	robot := eventTestClient(t, brokerURL, "robot")
 	commands := make(chan mqtt.Message, 1)
-	waitMQTTToken(t, robot.Subscribe("/ctrl/"+did+"/", 1, func(_ mqtt.Client, msg mqtt.Message) { commands <- msg }))
+	waitMQTTToken(t, robot.Subscribe("/ctrl/"+robotID+"/", 1, func(_ mqtt.Client, msg mqtt.Message) { commands <- msg }))
 
 	for _, tc := range []struct {
 		name       string
@@ -159,7 +161,7 @@ func TestActionsCLIIntegration(t *testing.T) {
 			done := make(chan error, 1)
 			var stdout bytes.Buffer
 			go func() {
-				done <- RunCLI(t.Context(), []string{"--device", did, "action", tc.name}, &stdout, io.Discard)
+				done <- RunCLI(t.Context(), []string{"--device", robotID, "action", tc.name}, &stdout, io.Discard)
 			}()
 			msg := awaitEvent(t, commands)
 			var req movaEnvelope[struct {
@@ -169,8 +171,8 @@ func TestActionsCLIIntegration(t *testing.T) {
 			if err := json.Unmarshal(msg.Payload(), &req); err != nil {
 				t.Fatal(err)
 			}
-			if msg.Retained() || req.DID != did || req.ID == 0 || req.MID == 0 || req.Method != "action" || req.From != "userIot" ||
-				req.Params.DID != did || req.Params.SIID != tc.siid || req.Params.AIID != tc.aiid {
+			if msg.Retained() || req.RobotID != robotID || req.ID == 0 || req.MID == 0 || req.Method != "action" || req.From != "userIot" ||
+				req.Params.RobotID != robotID || req.Params.SIID != tc.siid || req.Params.AIID != tc.aiid {
 				t.Fatalf("unexpected %s request: %s", tc.name, msg.Payload())
 			}
 			if tc.siid == 6 {
@@ -193,7 +195,7 @@ func TestActionsCLIIntegration(t *testing.T) {
 				out = `,"out":[{"piid":3,"value":"ali_dreame//123/0"}]`
 			}
 			payload := fmt.Sprintf(`{"id":%d,"data":{"result":{"siid":%d,"aiid":%d,"code":%d%s}}}`, req.ID, tc.siid, tc.aiid, tc.code, out)
-			waitMQTTToken(t, robot.Publish("/recv/"+did+"/uid/model/eu/", 1, false, payload))
+			waitMQTTToken(t, robot.Publish("/recv/"+robotID+"/uid/model/eu/", 1, false, payload))
 			if err := awaitEvent(t, done); (err != nil) != (tc.code != 0) {
 				t.Fatalf("code %d: unexpected error: %v", tc.code, err)
 			}
@@ -204,53 +206,53 @@ func TestActionsCLIIntegration(t *testing.T) {
 	}
 }
 
-func checkMOVAPublications(t *testing.T, brokerURL, did string) {
+func checkMOVAPublications(t *testing.T, brokerURL, robotID string) {
 	t.Helper()
 	robot := eventTestClient(t, brokerURL, "robot")
 	observer := eventTestClient(t, brokerURL, "ha")
-	resultTopic := "/result/" + did + "/"
+	resultTopic := "/result/" + robotID + "/"
 	replies := make(chan mqtt.Message, 1)
 	commands := make(chan mqtt.Message, 4)
 	waitMQTTToken(t, robot.Subscribe(resultTopic, 1, func(_ mqtt.Client, msg mqtt.Message) { replies <- msg }))
-	waitMQTTToken(t, robot.Subscribe("/ctrl/"+did+"/", 1, func(_ mqtt.Client, msg mqtt.Message) { commands <- msg }))
-	buttonTopic := findRobotCommandTopic(did)
+	waitMQTTToken(t, robot.Subscribe("/ctrl/"+robotID+"/", 1, func(_ mqtt.Client, msg mqtt.Message) { commands <- msg }))
+	buttonTopic := findRobotCommandTopic(robotID)
 	const firmware = "4.3.9_4676"
 	const model = "mova.vacuum.r2582a"
-	waitMQTTToken(t, robot.Publish("/pair/"+did+"/uid/"+model+"/", 2, false,
-		`{"id":0,"did":`+did+`,"data":{"method":"dev_start","params":{"ver":"`+firmware+`"}}}`))
+	waitMQTTToken(t, robot.Publish("/pair/"+robotID+"/uid/"+model+"/", 2, false,
+		`{"id":0,"did":`+robotID+`,"data":{"method":"dev_start","params":{"ver":"`+firmware+`"}}}`))
 	if reply := awaitEvent(t, replies); string(reply.Payload()) != `{"id":0}` || reply.Retained() {
 		t.Fatalf("unexpected dev_start reply: %q, retained: %v", reply.Payload(), reply.Retained())
 	}
 
-	batteryTopic := "moha/mova/" + did + "/battery"
+	batteryTopic := "moha/mova/" + robotID + "/battery"
 	battery := make(chan mqtt.Message, 1)
 	waitMQTTToken(t, observer.Subscribe(batteryTopic, 1, func(_ mqtt.Client, msg mqtt.Message) { battery <- msg }))
-	waitMQTTToken(t, robot.Publish("/status/"+did+"/uid/"+model+"/eu/", 1, false,
+	waitMQTTToken(t, robot.Publish("/status/"+robotID+"/uid/"+model+"/eu/", 1, false,
 		`{"data":{"method":"properties_changed","params":[{"siid":2,"piid":1,"value":6},{"siid":3,"piid":1,"value":87}]}}`))
 	if update := awaitEvent(t, battery); string(update.Payload()) != "87" {
 		t.Fatalf("unexpected battery update: %q", update.Payload())
 	}
-	dockTopic := movaStateTopic(did, "dock_status")
+	dockTopic := robotStateTopic(robotID, "dock_status")
 	dock := make(chan mqtt.Message, 1)
 	waitMQTTToken(t, observer.Subscribe(dockTopic, 1, func(_ mqtt.Client, msg mqtt.Message) { dock <- msg }))
-	replyToInitialVacuumRead(t, robot, commands, did)
+	replyToInitialVacuumRead(t, robot, commands, robotID)
 	if msg := awaitEvent(t, dock); string(msg.Payload()) != "idle" {
 		t.Fatalf("unexpected initial dock status: %q", msg.Payload())
 	}
 
 	late := eventTestClient(t, brokerURL, "late")
-	base := "homeassistant/sensor/moha_mova_" + did
+	base := "homeassistant/sensor/moha_mova_" + robotID
 	discoveryTopic, firmwareConfig := base+"/battery/config", base+"/firmware/config"
-	firmwareTopic := "moha/mova/" + did + "/firmware"
-	vacuumConfig := "homeassistant/vacuum/moha_mova_" + did + "/vacuum/config"
-	vacuumTopic := "moha/mova/" + did + "/vacuum"
-	buttonConfig := "homeassistant/button/moha_mova_" + did + "/find_robot/config"
+	firmwareTopic := "moha/mova/" + robotID + "/firmware"
+	vacuumConfig := "homeassistant/vacuum/moha_mova_" + robotID + "/vacuum/config"
+	vacuumTopic := "moha/mova/" + robotID + "/vacuum"
+	buttonConfig := "homeassistant/button/moha_mova_" + robotID + "/find_robot/config"
 	initialTopics := map[string]string{
-		movaStateTopic(did, "fault_code"):       "0",
-		movaStateTopic(did, "charging_status"):  "charging",
-		movaStateTopic(did, "task_status_code"): "0",
-		movaStateTopic(did, "dock_status"):      "idle",
-		movaStateTopic(did, "cleaning_time"):    "17",
+		robotStateTopic(robotID, "fault_code"):       "0",
+		robotStateTopic(robotID, "charging_status"):  "charging",
+		robotStateTopic(robotID, "task_status_code"): "0",
+		robotStateTopic(robotID, "dock_status"):      "idle",
+		robotStateTopic(robotID, "cleaning_time"):    "17",
 	}
 	pending := map[string]byte{discoveryTopic: 1, batteryTopic: 1, firmwareConfig: 1, firmwareTopic: 1, vacuumConfig: 1, vacuumTopic: 1, buttonConfig: 1}
 	for topic := range initialTopics {
@@ -292,7 +294,7 @@ func checkMOVAPublications(t *testing.T, brokerURL, did string) {
 				Features     []string `json:"supported_features"`
 			}
 			if err := json.Unmarshal(msg.Payload(), &payload); err != nil || payload.StateTopic != vacuumTopic ||
-				payload.CommandTopic != vacuumCommandTopic(did) || !slices.Equal(payload.Features, []string{"start", "pause", "stop", "return_home", "locate", "status", "fan_speed", "send_command", "clean_spot"}) {
+				payload.CommandTopic != vacuumCommandTopic(robotID) || !slices.Equal(payload.Features, []string{"start", "pause", "stop", "return_home", "locate", "status", "fan_speed", "send_command", "clean_spot"}) {
 				t.Fatalf("unexpected vacuum discovery: %s (%v)", msg.Payload(), err)
 			}
 		case buttonConfig:
@@ -317,7 +319,7 @@ func checkMOVAPublications(t *testing.T, brokerURL, did string) {
 				t.Fatalf("unexpected retained firmware: %q", msg.Payload())
 			}
 		case faultConfig:
-			if !strings.Contains(string(msg.Payload()), `"state_topic":"`+movaStateTopic(did, "fault_code")+`"`) {
+			if !strings.Contains(string(msg.Payload()), `"state_topic":"`+robotStateTopic(robotID, "fault_code")+`"`) {
 				t.Fatalf("unexpected fault sensor discovery: %s", msg.Payload())
 			}
 		default:
@@ -341,28 +343,28 @@ func checkMOVAPublications(t *testing.T, brokerURL, did string) {
 		In json.RawMessage `json:"in"`
 	}]
 	if err := json.Unmarshal(msg.Payload(), &req); err != nil || msg.Retained() || req.Method != "action" || req.ID == 0 ||
-		req.Params.DID != did || req.Params.SIID != 7 || req.Params.AIID != 1 || req.Params.In != nil {
+		req.Params.RobotID != robotID || req.Params.SIID != 7 || req.Params.AIID != 1 || req.Params.In != nil {
 		t.Fatalf("unexpected Find Robot action: %s (%v)", msg.Payload(), err)
 	}
 	// Live state still reaches HA while the locator is waiting for its reply.
-	waitMQTTToken(t, robot.Publish("/status/"+did+"/uid/"+model+"/eu/", 1, false,
+	waitMQTTToken(t, robot.Publish("/status/"+robotID+"/uid/"+model+"/eu/", 1, false,
 		`{"data":{"method":"properties_changed","params":[{"siid":3,"piid":1,"value":86}]}}`))
 	if update := awaitEvent(t, battery); string(update.Payload()) != "86" {
 		t.Fatalf("unexpected battery update while Find Robot was pending: %q", update.Payload())
 	}
-	waitMQTTToken(t, robot.Publish("/recv/"+did+"/uid/model/eu/", 1, false,
+	waitMQTTToken(t, robot.Publish("/recv/"+robotID+"/uid/model/eu/", 1, false,
 		fmt.Sprintf(`{"id":%d,"data":{"result":{"siid":7,"aiid":1,"code":0}}}`, req.ID)))
 
 	volume := make(chan mqtt.Message, 2)
-	waitMQTTToken(t, observer.Subscribe(movaStateTopic(did, "volume"), 1, func(_ mqtt.Client, msg mqtt.Message) { volume <- msg }))
-	waitMQTTToken(t, observer.Publish(volumeCommandTopic(did), 1, false, "67"))
+	waitMQTTToken(t, observer.Subscribe(robotStateTopic(robotID, "volume"), 1, func(_ mqtt.Client, msg mqtt.Message) { volume <- msg }))
+	waitMQTTToken(t, observer.Publish(volumeCommandTopic(robotID), 1, false, "67"))
 	for _, method := range []string{"set_properties", "get_properties"} {
 		msg := awaitEvent(t, commands)
 		var cmd movaEnvelope[[]struct {
 			propertyRequest
 			Value *int `json:"value"`
 		}]
-		if err := json.Unmarshal(msg.Payload(), &cmd); err != nil || cmd.Method != method || len(cmd.Params) != 1 || cmd.Params[0].propertyRequest != (propertyRequest{did, propertyKey{7, 1}}) {
+		if err := json.Unmarshal(msg.Payload(), &cmd); err != nil || cmd.Method != method || len(cmd.Params) != 1 || cmd.Params[0].propertyRequest != (propertyRequest{robotID, propertyKey{7, 1}}) {
 			t.Fatalf("unexpected volume command: %s", msg.Payload())
 		}
 		reply := `{"siid":7,"piid":1,"code":0}`
@@ -373,15 +375,15 @@ func checkMOVAPublications(t *testing.T, brokerURL, did string) {
 		} else {
 			reply = `{"siid":7,"piid":1,"code":0,"value":66}`
 		}
-		waitMQTTToken(t, robot.Publish("/recv/"+did+"/uid/"+model+"/eu/", 1, false, fmt.Sprintf(`{"id":%d,"data":{"result":[%s]}}`, cmd.ID, reply)))
+		waitMQTTToken(t, robot.Publish("/recv/"+robotID+"/uid/"+model+"/eu/", 1, false, fmt.Sprintf(`{"id":%d,"data":{"result":[%s]}}`, cmd.ID, reply)))
 	}
 	if msg := awaitEvent(t, volume); string(msg.Payload()) != "66" {
 		t.Fatalf("expected confirmed volume, got %s", msg.Payload())
 	}
 
 	childLock := make(chan mqtt.Message, 1)
-	waitMQTTToken(t, observer.Subscribe(movaStateTopic(did, "child_lock"), 1, func(_ mqtt.Client, msg mqtt.Message) { childLock <- msg }))
-	waitMQTTToken(t, observer.Publish(movaStateTopic(did, "settings/child_lock/set"), 1, false, "ON"))
+	waitMQTTToken(t, observer.Subscribe(robotStateTopic(robotID, "child_lock"), 1, func(_ mqtt.Client, msg mqtt.Message) { childLock <- msg }))
+	waitMQTTToken(t, observer.Publish(robotStateTopic(robotID, "settings/child_lock/set"), 1, false, "ON"))
 	for _, tc := range []struct{ method, reply string }{
 		{"get_properties", `[{"siid":4,"piid":27,"code":0,"value":false},{"siid":4,"piid":7,"code":0,"value":0}]`},
 		{"set_properties", `[{"siid":4,"piid":27,"code":0}]`},
@@ -392,21 +394,21 @@ func checkMOVAPublications(t *testing.T, brokerURL, did string) {
 			propertyRequest
 			Value *bool `json:"value"`
 		}]
-		if err := json.Unmarshal(msg.Payload(), &cmd); err != nil || cmd.Method != tc.method || len(cmd.Params) == 0 || cmd.Params[0].propertyRequest != (propertyRequest{did, propertyKey{4, 27}}) {
+		if err := json.Unmarshal(msg.Payload(), &cmd); err != nil || cmd.Method != tc.method || len(cmd.Params) == 0 || cmd.Params[0].propertyRequest != (propertyRequest{robotID, propertyKey{4, 27}}) {
 			t.Fatalf("unexpected app setting command: %s (%v)", msg.Payload(), err)
 		}
 		if tc.method == "set_properties" && (len(cmd.Params) != 1 || cmd.Params[0].Value == nil || !*cmd.Params[0].Value) {
 			t.Fatal("expected the new child-lock value in its actual wire type")
 		}
-		waitMQTTToken(t, robot.Publish("/recv/"+did+"/uid/"+model+"/eu/", 1, false, fmt.Sprintf(`{"id":%d,"data":{"result":%s}}`, cmd.ID, tc.reply)))
+		waitMQTTToken(t, robot.Publish("/recv/"+robotID+"/uid/"+model+"/eu/", 1, false, fmt.Sprintf(`{"id":%d,"data":{"result":%s}}`, cmd.ID, tc.reply)))
 	}
 	if msg := awaitEvent(t, childLock); string(msg.Payload()) != "ON" {
 		t.Fatalf("expected confirmed child lock, got %s", msg.Payload())
 	}
 
 	mode := make(chan mqtt.Message, 1)
-	waitMQTTToken(t, observer.Subscribe(movaStateTopic(did, "cleaning_mode"), 1, func(_ mqtt.Client, msg mqtt.Message) { mode <- msg }))
-	waitMQTTToken(t, observer.Publish(movaStateTopic(did, "cleaning_mode/set"), 1, false, "Mop"))
+	waitMQTTToken(t, observer.Subscribe(robotStateTopic(robotID, "cleaning_mode"), 1, func(_ mqtt.Client, msg mqtt.Message) { mode <- msg }))
+	waitMQTTToken(t, observer.Publish(robotStateTopic(robotID, "cleaning_mode/set"), 1, false, "Mop"))
 	for _, tc := range []struct{ method, reply string }{
 		{"get_properties", `[{"siid":4,"piid":23,"code":0,"value":66050},{"siid":4,"piid":7,"code":0,"value":0},{"siid":4,"piid":26,"code":0,"value":false},{"siid":4,"piid":50,"code":0,"value":"[{\"k\":\"SmartHost\",\"v\":0}]"}]`},
 		{"set_properties", `[{"siid":4,"piid":23,"code":0}]`},
@@ -417,28 +419,28 @@ func checkMOVAPublications(t *testing.T, brokerURL, did string) {
 			propertyRequest
 			Value *int64 `json:"value"`
 		}]
-		if err := json.Unmarshal(msg.Payload(), &cmd); err != nil || cmd.Method != tc.method || len(cmd.Params) == 0 || cmd.Params[0].propertyRequest != (propertyRequest{did, propertyKey{4, 23}}) {
+		if err := json.Unmarshal(msg.Payload(), &cmd); err != nil || cmd.Method != tc.method || len(cmd.Params) == 0 || cmd.Params[0].propertyRequest != (propertyRequest{robotID, propertyKey{4, 23}}) {
 			t.Fatalf("unexpected cleaning-mode command: %s (%v)", msg.Payload(), err)
 		}
 		if tc.method == "set_properties" && (len(cmd.Params) != 1 || cmd.Params[0].Value == nil || *cmd.Params[0].Value != 66049) {
 			t.Fatal("the mode write did not preserve the other setting bits")
 		}
-		waitMQTTToken(t, robot.Publish("/recv/"+did+"/uid/"+model+"/eu/", 1, false, fmt.Sprintf(`{"id":%d,"data":{"result":%s}}`, cmd.ID, tc.reply)))
+		waitMQTTToken(t, robot.Publish("/recv/"+robotID+"/uid/"+model+"/eu/", 1, false, fmt.Sprintf(`{"id":%d,"data":{"result":%s}}`, cmd.ID, tc.reply)))
 	}
 	if msg := awaitEvent(t, mode); string(msg.Payload()) != "Mop" {
 		t.Fatalf("expected confirmed mode, got %s", msg.Payload())
 	}
 
 	suction := make(chan mqtt.Message, 2)
-	waitMQTTToken(t, observer.Subscribe(movaStateTopic(did, "suction_code"), 1, func(_ mqtt.Client, msg mqtt.Message) { suction <- msg }))
-	waitMQTTToken(t, observer.Publish(movaStateTopic(did, "vacuum/fan_speed/set"), 1, false, "turbo"))
+	waitMQTTToken(t, observer.Subscribe(robotStateTopic(robotID, "suction_code"), 1, func(_ mqtt.Client, msg mqtt.Message) { suction <- msg }))
+	waitMQTTToken(t, observer.Publish(robotStateTopic(robotID, "vacuum/fan_speed/set"), 1, false, "turbo"))
 	for _, method := range []string{"set_properties", "get_properties"} {
 		msg := awaitEvent(t, commands)
 		var cmd movaEnvelope[[]struct {
 			propertyRequest
 			Value *int `json:"value"`
 		}]
-		if err := json.Unmarshal(msg.Payload(), &cmd); err != nil || cmd.Method != method || len(cmd.Params) != 1 || cmd.Params[0].propertyRequest != (propertyRequest{did, propertyKey{4, 4}}) {
+		if err := json.Unmarshal(msg.Payload(), &cmd); err != nil || cmd.Method != method || len(cmd.Params) != 1 || cmd.Params[0].propertyRequest != (propertyRequest{robotID, propertyKey{4, 4}}) {
 			t.Fatalf("unexpected suction command: %s (%v)", msg.Payload(), err)
 		}
 		reply := `{"siid":4,"piid":4,"code":0,"value":2}`
@@ -448,26 +450,26 @@ func checkMOVAPublications(t *testing.T, brokerURL, did string) {
 			}
 			reply = `{"siid":4,"piid":4,"code":0}`
 		}
-		waitMQTTToken(t, robot.Publish("/recv/"+did+"/uid/"+model+"/eu/", 1, false, fmt.Sprintf(`{"id":%d,"data":{"result":[%s]}}`, cmd.ID, reply)))
+		waitMQTTToken(t, robot.Publish("/recv/"+robotID+"/uid/"+model+"/eu/", 1, false, fmt.Sprintf(`{"id":%d,"data":{"result":[%s]}}`, cmd.ID, reply)))
 	}
 	if msg := awaitEvent(t, suction); string(msg.Payload()) != "2" {
 		t.Fatalf("expected confirmed fan level, got %s", msg.Payload())
 	}
 
 	for _, tc := range []struct {
-		word       string
-		siid, aiid uint16
+		commandName string
+		siid, aiid  uint16
 	}{
 		{"start", 2, 1}, {"pause", 2, 2}, {"stop", 4, 2}, {"return_to_base", 3, 1},
 	} {
-		waitMQTTToken(t, observer.Publish(vacuumCommandTopic(did), 1, false, tc.word))
+		waitMQTTToken(t, observer.Publish(vacuumCommandTopic(robotID), 1, false, tc.commandName))
 		msg := awaitEvent(t, commands)
 		var cmd movaEnvelope[actionRequest]
 		if err := json.Unmarshal(msg.Payload(), &cmd); err != nil || cmd.Method != "action" ||
-			cmd.Params.DID != did || cmd.Params.SIID != tc.siid || cmd.Params.AIID != tc.aiid || len(cmd.Params.In) != 0 {
+			cmd.Params.RobotID != robotID || cmd.Params.SIID != tc.siid || cmd.Params.AIID != tc.aiid || len(cmd.Params.In) != 0 {
 			t.Fatalf("unexpected vacuum command: %s (%v)", msg.Payload(), err)
 		}
-		waitMQTTToken(t, robot.Publish("/recv/"+did+"/uid/"+model+"/eu/", 1, false,
+		waitMQTTToken(t, robot.Publish("/recv/"+robotID+"/uid/"+model+"/eu/", 1, false,
 			fmt.Sprintf(`{"id":%d,"data":{"result":{"siid":%d,"aiid":%d,"code":0}}}`, cmd.ID, tc.siid, tc.aiid)))
 		// A subsequent Start could be discarded while the completion is in
 		// flight; these commands are Start followed by Pause, Stop and Dock.
@@ -482,7 +484,7 @@ func checkAdditionalRobots(t *testing.T, brokerURL string) {
 	vacuumConfig := "homeassistant/button/moha_mova_" + vacuum + "/find_robot/config"
 	mowerBase := "moha_mova_" + mower
 	mowerConfig := "homeassistant/sensor/" + mowerBase + "/firmware/config"
-	batteryTopic := movaStateTopic(vacuum, "battery")
+	batteryTopic := robotStateTopic(vacuum, "battery")
 	vacuumCtrl, mowerCtrl := "/ctrl/"+vacuum+"/", "/ctrl/"+mower+"/"
 	vacuumResult := "/result/" + vacuum + "/"
 	messages := make(chan mqtt.Message, 8)
@@ -524,7 +526,7 @@ func checkAdditionalRobots(t *testing.T, brokerURL string) {
 	waitMQTTToken(t, client.Publish(findRobotCommandTopic(vacuum), 1, false, "PRESS"))
 	msg := awaitEvent(t, messages)
 	var req movaEnvelope[actionRequest]
-	if err := json.Unmarshal(msg.Payload(), &req); err != nil || msg.Topic() != vacuumCtrl || req.Params.DID != vacuum || req.Params.AIID != 1 {
+	if err := json.Unmarshal(msg.Payload(), &req); err != nil || msg.Topic() != vacuumCtrl || req.Params.RobotID != vacuum || req.Params.AIID != 1 {
 		t.Fatalf("expected locator only for the second vacuum, got %s: %s (%v)", msg.Topic(), msg.Payload(), err)
 	}
 	waitMQTTToken(t, client.Publish("/recv/"+vacuum+"/uid/mova.vacuum.r2582a/eu/", 1, false,
@@ -536,12 +538,12 @@ func checkAdditionalRobots(t *testing.T, brokerURL string) {
 	}
 }
 
-func checkKnownRobotAfterRestart(t *testing.T, brokerURL, serviceID, devicesPath, did string) {
+func checkKnownRobotAfterRestart(t *testing.T, brokerURL, serviceID, robotRegistryPath, robotID string) {
 	t.Helper()
 	robot := eventTestClient(t, brokerURL, "restart")
 	commands, battery := make(chan mqtt.Message, 2), make(chan mqtt.Message, 2)
-	waitMQTTToken(t, robot.Subscribe("/ctrl/"+did+"/", 1, func(_ mqtt.Client, msg mqtt.Message) { commands <- msg }))
-	waitMQTTToken(t, robot.Subscribe(movaStateTopic(did, "battery"), 1, func(_ mqtt.Client, msg mqtt.Message) { battery <- msg }))
+	waitMQTTToken(t, robot.Subscribe("/ctrl/"+robotID+"/", 1, func(_ mqtt.Client, msg mqtt.Message) { commands <- msg }))
+	waitMQTTToken(t, robot.Subscribe(robotStateTopic(robotID, "battery"), 1, func(_ mqtt.Client, msg mqtt.Message) { battery <- msg }))
 	if msg := awaitEvent(t, battery); !msg.Retained() || string(msg.Payload()) != "86" {
 		t.Fatalf("expected old retained battery, got %s", msg.Payload())
 	}
@@ -554,27 +556,27 @@ func checkKnownRobotAfterRestart(t *testing.T, brokerURL, serviceID, devicesPath
 	}()
 	go func() {
 		defer close(done)
-		runMQTT(ctx, config{MQTTURL: brokerURL, MOVADeviceID: did}, serviceID, devicesPath, &atomic.Bool{})
+		runMQTT(ctx, config{MQTTURL: brokerURL, RobotID: robotID}, serviceID, robotRegistryPath, &atomic.Bool{})
 	}()
 	// No robot status, query, or dev_start is published after restart before this read.
-	replyToInitialVacuumRead(t, robot, commands, did)
+	replyToInitialVacuumRead(t, robot, commands, robotID)
 	if msg := awaitEvent(t, battery); string(msg.Payload()) != "15" {
 		t.Fatalf("expected refreshed battery after restart, got %s", msg.Payload())
 	}
 }
 
-func replyToInitialVacuumRead(t *testing.T, robot mqtt.Client, commands chan mqtt.Message, did string) {
+func replyToInitialVacuumRead(t *testing.T, robot mqtt.Client, commands chan mqtt.Message, robotID string) {
 	t.Helper()
 	values := map[propertyKey]int{{2, 1}: 2, {2, 2}: 0, {3, 1}: 15, {3, 2}: 1, {4, 7}: 0, {4, 25}: 0, {4, 2}: 17}
-	for batch := range slices.Chunk(initialKeys(movaRobot{model: v50Model}), 12) {
+	for batch := range slices.Chunk(startupPropertyKeys(robotIdentity{model: v50Model}), 12) {
 		msg := awaitEvent(t, commands)
 		var req movaEnvelope[[]propertyRequest]
-		if err := json.Unmarshal(msg.Payload(), &req); err != nil || msg.Topic() != "/ctrl/"+did+"/" || msg.Retained() || req.Method != "get_properties" || req.ID == 0 || len(req.Params) != len(batch) {
+		if err := json.Unmarshal(msg.Payload(), &req); err != nil || msg.Topic() != "/ctrl/"+robotID+"/" || msg.Retained() || req.Method != "get_properties" || req.ID == 0 || len(req.Params) != len(batch) {
 			t.Fatalf("unexpected request %s", msg.Payload())
 		}
 		var result []map[string]any
 		for i, k := range batch {
-			if req.Params[i] != (propertyRequest{did, k}) {
+			if req.Params[i] != (propertyRequest{robotID, k}) {
 				t.Fatalf("unexpected property %+v", req.Params[i])
 			}
 			item := map[string]any{"siid": k.SIID, "piid": k.PIID, "code": -1}
@@ -588,17 +590,17 @@ func replyToInitialVacuumRead(t *testing.T, robot mqtt.Client, commands chan mqt
 		if err != nil {
 			t.Fatal(err)
 		}
-		waitMQTTToken(t, robot.Publish("/recv/"+did+"/uid/mova.vacuum.r2582a/eu/", 1, false, fmt.Sprintf(`{"id":%d,"data":{"result":%s}}`, req.ID, body)))
+		waitMQTTToken(t, robot.Publish("/recv/"+robotID+"/uid/mova.vacuum.r2582a/eu/", 1, false, fmt.Sprintf(`{"id":%d,"data":{"result":%s}}`, req.ID, body)))
 	}
 }
 
 func eventTestClient(t *testing.T, rawURL, name string) mqtt.Client {
 	t.Helper()
-	broker, err := newBrokerSettings(rawURL, "")
+	connection, err := broker.New(rawURL, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := mqtt.NewClient(clientOptions(broker, name+"-"+rand.Text()[:12]))
+	client := mqtt.NewClient(connection.ClientOptions(name + "-" + rand.Text()[:12]))
 	waitMQTTToken(t, client.Connect())
 	t.Cleanup(func() { client.Disconnect(250) })
 	return client

@@ -20,7 +20,7 @@ func TestConfiguredMQTTStartsWhileHTTPIsStarting(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, func(ctx context.Context) (net.Listener, error) {
+		done <- serveHTTPAndMQTT(ctx, func(ctx context.Context) (net.Listener, error) {
 			// Hold HTTP startup until shutdown; MQTT must not wait for it.
 			<-ctx.Done()
 			return nil, ctx.Err()

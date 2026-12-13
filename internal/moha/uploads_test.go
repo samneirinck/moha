@@ -22,7 +22,7 @@ func TestLocalUpload(t *testing.T) {
 	}
 	now := time.Unix(1800000000, 0)
 	s.now = func() time.Time { return now }
-	q, ok := parseMOVATraffic(uploadQueryTopic, []byte(`{"id":2104,"did":1234567890,"data":{"id":2104,"method":"_sync.gen_tmp_presigned_url","params":{"indexes":[0,1]}}}`), false)
+	q, ok := parseRobotMessage(uploadQueryTopic, []byte(`{"id":2104,"did":1234567890,"data":{"id":2104,"method":"_sync.gen_tmp_presigned_url","params":{"indexes":[0,1]}}}`), false)
 	if !ok {
 		t.Fatal("query not parsed")
 	}
@@ -82,7 +82,7 @@ func TestLocalUploadRejectsBadQueries(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, params := range []string{`{}`, `{"indexes":[]}`, `{"indexes":[null]}`, `{"indexes":[true]}`, `{"indexes":["1"]}`, `{"indexes":[-1]}`, `{"indexes":[256]}`} {
-		q, _ := parseMOVATraffic(uploadQueryTopic, []byte(`{"id":1,"data":{"method":"_sync.gen_tmp_presigned_url","params":`+params+`}}`), false)
+		q, _ := parseRobotMessage(uploadQueryTopic, []byte(`{"id":1,"data":{"method":"_sync.gen_tmp_presigned_url","params":`+params+`}}`), false)
 		if _, ok := s.reply(q); ok {
 			t.Errorf("accepted %s", params)
 		}
@@ -90,7 +90,7 @@ func TestLocalUploadRejectsBadQueries(t *testing.T) {
 	if _, err := newUploadService("http://user:pass@robot-lan/uploads", t.TempDir()); err == nil {
 		t.Fatal("accepted invalid origin")
 	}
-	if _, ok := (*uploadService)(nil).reply(movaTraffic{}); ok {
+	if _, ok := (*uploadService)(nil).reply(robotMessage{}); ok {
 		t.Fatal("disabled upload service replied")
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"moha/internal/jsonvalue"
 )
 
 const vacuumAppSetting = "app_setting"
@@ -42,8 +44,8 @@ var v50AppSettings = []appSetting{
 }
 
 func (s appSetting) suffix() string { return "/settings/" + s.key + "/set" }
-func (s appSetting) discovery(did string) (string, map[string]any) {
-	attrs := map[string]any{"name": s.name, "entity_category": "config", "command_topic": movaTopicPrefix + did + s.suffix(), "retain": false, "optimistic": false}
+func (s appSetting) discovery(robotID string) (string, map[string]any) {
+	attrs := map[string]any{"name": s.name, "entity_category": "config", "command_topic": robotTopicPrefix + robotID + s.suffix(), "retain": false, "optimistic": false}
 	if s.options == nil {
 		attrs["payload_on"] = "ON"
 		attrs["payload_off"] = "OFF"
@@ -57,39 +59,39 @@ func (s appSetting) discovery(did string) (string, map[string]any) {
 	return "select", attrs
 }
 
-func (profile robotProfile) appSettingTarget(topic string, payload []byte, retained bool) (string, nativeVacuumCommand) {
+func (profile robotProfile) appSettingTarget(topic string, payload []byte, retained bool) (string, vacuumCommand) {
 	if retained || len(payload) > 32 {
-		return "", nativeVacuumCommand{}
+		return "", vacuumCommand{}
 	}
-	rest, prefix := strings.CutPrefix(topic, movaTopicPrefix)
-	did, path, cut := strings.Cut(rest, "/settings/")
+	rest, prefix := strings.CutPrefix(topic, robotTopicPrefix)
+	robotID, path, cut := strings.Cut(rest, "/settings/")
 	key, suffix := strings.CutSuffix(path, "/set")
-	if !prefix || !cut || !suffix || !movaDIDPattern.MatchString(did) {
-		return "", nativeVacuumCommand{}
+	if !prefix || !cut || !suffix || !robotIDPattern.MatchString(robotID) {
+		return "", vacuumCommand{}
 	}
 	i := slices.IndexFunc(profile.settings, func(s appSetting) bool { return s.key == key })
 	if i < 0 {
-		return "", nativeVacuumCommand{}
+		return "", vacuumCommand{}
 	}
 	a := profile.settings[i]
-	cmd := nativeVacuumCommand{word: vacuumAppSetting, setting: i}
+	cmd := vacuumCommand{commandName: vacuumAppSetting, setting: i}
 	if a.options == nil {
 		switch string(payload) {
 		case "ON":
 			cmd.level = 1
 		case "OFF":
 		default:
-			return "", nativeVacuumCommand{}
+			return "", vacuumCommand{}
 		}
-		return did, cmd
+		return robotID, cmd
 	}
 	for _, o := range a.options {
 		if o.label == string(payload) {
 			cmd.level = o.value
-			return did, cmd
+			return robotID, cmd
 		}
 	}
-	return "", nativeVacuumCommand{}
+	return "", vacuumCommand{}
 }
 
 // Some scalar switches report booleans, others use protocol 0/1. The write
@@ -101,7 +103,7 @@ func appSettingSwitch(raw json.RawMessage) (int, bool) {
 	case "false":
 		return 0, true
 	}
-	n, ok := mapInteger(raw)
+	n, ok := jsonvalue.Int(raw)
 	return n, ok && (n == 0 || n == 1)
 }
 
@@ -136,7 +138,7 @@ func dndSetting(raw json.RawMessage) ([]map[string]json.RawMessage, bool) {
 	}
 	ids := make(map[int]bool, len(entries))
 	for _, entry := range entries {
-		id, ok := mapInteger(entry["id"])
+		id, ok := jsonvalue.Int(entry["id"])
 		if !ok || ids[id] {
 			return nil, false
 		}
@@ -183,7 +185,7 @@ func (s appSetting) value(raw json.RawMessage) (string, bool) {
 	if s.key == "cleangenius" {
 		n, ok = smartHostMode(raw)
 	} else {
-		n, ok = mapInteger(raw)
+		n, ok = jsonvalue.Int(raw)
 	}
 	if !ok {
 		return "", false
@@ -222,17 +224,17 @@ func (s appSetting) readKeys() []propertyKey {
 	return keys
 }
 
-func appSettingValue(s appSetting, did string, raw json.RawMessage, level int) (any, error) {
+func appSettingValue(s appSetting, robotID string, raw json.RawMessage, level int) (any, error) {
 	if s.options == nil && level != 0 && level != 1 || s.options != nil && !slices.ContainsFunc(s.options, func(o settingChoice) bool { return o.value == level }) {
 		return nil, errors.New("unsupported option")
 	}
-	var fields []liveMapField
+	var fields []robotPropertyValue
 	if json.Unmarshal(raw, &fields) != nil {
 		return nil, errors.New("could not read current settings")
 	}
 	values := make(map[propertyKey]json.RawMessage)
 	for _, f := range fields {
-		if f.Code != nil && *f.Code == 0 && (f.DID == "" || string(f.DID) == did) {
+		if f.Code != nil && *f.Code == 0 && (f.RobotID == "" || string(f.RobotID) == robotID) {
 			values[f.propertyKey] = f.Value
 		}
 	}
@@ -240,7 +242,7 @@ func appSettingValue(s appSetting, did string, raw json.RawMessage, level int) (
 	if _, ok := s.value(before); !ok {
 		return nil, errors.New("this option is unavailable: robot did not report a supported value")
 	}
-	if n, ok := mapInteger(values[propertyKey{4, 7}]); !ok || n != 0 {
+	if n, ok := jsonvalue.Int(values[propertyKey{4, 7}]); !ok || n != 0 {
 		return nil, errors.New("change this setting only when no task is active")
 	}
 	switch s.key {
@@ -282,7 +284,7 @@ func appSettingValue(s appSetting, did string, raw json.RawMessage, level int) (
 	return level, nil
 }
 
-func (robot movaRobot) setAppSetting(ctx context.Context, cfg config, cmd nativeVacuumCommand) (publication, error) {
+func (robot robotIdentity) setAppSetting(ctx context.Context, cfg config, cmd vacuumCommand) (publication, error) {
 	settings := robot.profile().settings
 	if cmd.setting < 0 || cmd.setting >= len(settings) {
 		return publication{}, errors.New("unknown app setting")
@@ -292,7 +294,7 @@ func (robot movaRobot) setAppSetting(ctx context.Context, cfg config, cmd native
 	if raw == nil && err != nil {
 		return publication{}, err
 	}
-	value, err := appSettingValue(s, cfg.MOVADeviceID, raw, cmd.level)
+	value, err := appSettingValue(s, cfg.RobotID, raw, cmd.level)
 	if err != nil {
 		return publication{}, err
 	}

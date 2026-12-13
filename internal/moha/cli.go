@@ -14,23 +14,20 @@ import (
 
 // RunCLI dispatches service startup and one-shot commands.
 func RunCLI(ctx context.Context, args []string, out, stderr io.Writer) error {
-	if len(args) == 0 {
-		return Run(ctx)
-	}
-	if args[0] == "serve" {
-		if len(args) != 1 {
-			return errors.New("usage: moha serve (no arguments)")
-		}
-		return Run(ctx)
+	switch {
+	case len(args) == 0 || (len(args) == 1 && args[0] == "serve"):
+		return runService(ctx)
+	case args[0] == "serve":
+		return errors.New("usage: moha serve (no arguments)")
 	}
 
 	flags := flag.NewFlagSet("moha", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	device := flags.String("device", "", "numeric MOVA device ID (defaults to MOVA_DEVICE_ID or saved config)")
+	robotID := flags.String("device", "", "numeric robot ID (defaults to MOVA_DEVICE_ID or saved config)")
 	timeout := flags.Duration("timeout", movaCommandTimeout, "total command timeout (request-map defaults to 25s)")
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: moha [--device DID] [--timeout 8s] get [audio-diagnostics | SIID.PIID ...]")
-		fmt.Fprintln(stderr, "       moha [--device DID] [--timeout DURATION] action {find-robot|play-test-sound|request-map|request-saved-map}")
+		fmt.Fprintln(stderr, "Usage: moha [--device ROBOT_ID] [--timeout 8s] get [audio-diagnostics | SIID.PIID ...]")
+		fmt.Fprintln(stderr, "       moha [--device ROBOT_ID] [--timeout DURATION] action {find-robot|play-test-sound|request-map|request-saved-map}")
 		fmt.Fprintln(stderr, "       moha [serve]   (start the Home Assistant service; default with no arguments)")
 		fmt.Fprintln(stderr, "       properties is an alias for get")
 		flags.PrintDefaults()
@@ -61,17 +58,17 @@ func RunCLI(ctx context.Context, args []string, out, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if *device == "" {
-		*device = os.Getenv("MOVA_DEVICE_ID")
+	if *robotID == "" {
+		*robotID = os.Getenv("MOVA_DEVICE_ID")
 	}
 	cfg, err := loadConfig(envOr("MOHA_CONFIG", "config.json"), config{
-		MQTTURL: os.Getenv("MQTT_URL"), MOVADeviceID: *device,
+		MQTTURL: os.Getenv("MQTT_URL"), RobotID: *robotID,
 	})
 	if err != nil {
 		return err
 	}
-	if cfg.MOVADeviceID == "" {
-		return errors.New("select a robot with --device DID or MOVA_DEVICE_ID")
+	if cfg.RobotID == "" {
+		return errors.New("select a robot with --device ROBOT_ID or MOVA_DEVICE_ID")
 	}
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()

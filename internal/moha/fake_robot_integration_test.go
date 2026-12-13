@@ -14,10 +14,10 @@ import (
 
 func connectFakeRobot(t *testing.T, brokerURL string, r *fakeRobot) mqtt.Client {
 	t.Helper()
-	client := eventTestClient(t, brokerURL, "sim-"+r.did)
+	client := eventTestClient(t, brokerURL, "sim-"+r.robotID)
 	commands := make(chan mqtt.Message, 16)
 	ctx, cancel := context.WithCancel(t.Context())
-	waitMQTTToken(t, client.Subscribe("/ctrl/"+r.did+"/", 1, func(_ mqtt.Client, msg mqtt.Message) {
+	waitMQTTToken(t, client.Subscribe("/ctrl/"+r.robotID+"/", 1, func(_ mqtt.Client, msg mqtt.Message) {
 		select {
 		case commands <- msg:
 		case <-ctx.Done():
@@ -32,7 +32,7 @@ func connectFakeRobot(t *testing.T, brokerURL string, r *fakeRobot) mqtt.Client 
 				return
 			case msg := <-commands:
 				if msg.Retained() {
-					t.Errorf("retained command to %s", r.did)
+					t.Errorf("retained command to %s", r.robotID)
 					continue
 				}
 				replies, err := r.handle(msg.Payload())
@@ -42,7 +42,7 @@ func connectFakeRobot(t *testing.T, brokerURL string, r *fakeRobot) mqtt.Client 
 				}
 				for _, p := range replies {
 					if err := publish(ctx, client, p); err != nil && ctx.Err() == nil {
-						t.Errorf("fake robot %s: %v", r.did, err)
+						t.Errorf("fake robot %s: %v", r.robotID, err)
 					}
 				}
 			}
@@ -63,9 +63,9 @@ func checkSimulatedFleet(t *testing.T, brokerURL string) {
 	volume := make(chan mqtt.Message, 8)
 	firmware := make(chan mqtt.Message, 8)
 	for topic, ch := range map[string]chan mqtt.Message{
-		"moha/mova/" + v.did + "/vacuum":   states,
-		"moha/mova/" + v.did + "/volume":   volume,
-		"moha/mova/" + m.did + "/firmware": firmware,
+		"moha/mova/" + v.robotID + "/vacuum":   states,
+		"moha/mova/" + v.robotID + "/volume":   volume,
+		"moha/mova/" + m.robotID + "/firmware": firmware,
 	} {
 		waitMQTTToken(t, ha.Subscribe(topic, 1, func(_ mqtt.Client, msg mqtt.Message) { ch <- msg }))
 	}
@@ -76,18 +76,18 @@ func checkSimulatedFleet(t *testing.T, brokerURL string) {
 	}
 	unknown := m.status(propertyKey{80, 1}, 75)
 	waitMQTTToken(t, mower.Publish(unknown.topic, 1, false, unknown.payload))
-	waitMQTTToken(t, ha.Publish("moha/mova/"+m.did+"/vacuum/set", 1, false, "start"))
+	waitMQTTToken(t, ha.Publish("moha/mova/"+m.robotID+"/vacuum/set", 1, false, "start"))
 	if got := string(awaitEvent(t, volume).Payload()); got != "35" {
 		t.Fatalf("startup volume: %s", got)
 	}
-	waitMQTTToken(t, ha.Publish("moha/mova/"+v.did+"/volume/set", 1, false, "62"))
+	waitMQTTToken(t, ha.Publish("moha/mova/"+v.robotID+"/volume/set", 1, false, "62"))
 	if got := string(awaitEvent(t, volume).Payload()); got != "62" {
 		t.Fatalf("volume after write and readback: %s", got)
 	}
 	for _, step := range []struct{ command, state string }{
 		{"start", "cleaning"}, {"pause", "paused"}, {"stop", "idle"}, {"return_to_base", "returning"},
 	} {
-		waitMQTTToken(t, ha.Publish("moha/mova/"+v.did+"/vacuum/set", 1, false, step.command))
+		waitMQTTToken(t, ha.Publish("moha/mova/"+v.robotID+"/vacuum/set", 1, false, step.command))
 		for {
 			msg := awaitEvent(t, states)
 			var state struct {

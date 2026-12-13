@@ -9,7 +9,7 @@ import (
 func TestPendingFeaturesStayOutOfDiscovery(t *testing.T) {
 	for model, features := range pendingFeatures {
 		t.Run(model, func(t *testing.T) {
-			robot := movaRobot{did: "123", model: model, kind: movaModelKind(model)}
+			robot := robotIdentity{robotID: "123", model: model, kind: robotKindFromModel(model)}
 			if robot.kind == "" {
 				t.Fatal("invalid model")
 			}
@@ -20,7 +20,7 @@ func TestPendingFeaturesStayOutOfDiscovery(t *testing.T) {
 				}
 				pending[f.key] = true
 			}
-			for _, msg := range movaDiscovery(robot, "availability", true) {
+			for _, msg := range homeAssistantDiscovery(robot, "availability", true) {
 				if topic, ok := strings.CutSuffix(msg.topic, "/config"); ok {
 					key := path.Base(topic)
 					if pending[key] {

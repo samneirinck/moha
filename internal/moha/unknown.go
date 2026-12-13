@@ -18,15 +18,15 @@ type unknownLog struct {
 }
 
 type unknownMessage struct {
-	did, model, channel, method, reason string
-	siid, piid, eiid                    uint16
+	robotID, model, channel, method, reason string
+	siid, piid, eiid                        uint16
 }
 
 const unknownLimit = 256
 
 var methodName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_.-]{0,95}$`)
 
-func (l *unknownLog) report(t movaTraffic, reason string, key propertyKey, eiid uint16) {
+func (l *unknownLog) report(t robotMessage, reason string, key propertyKey, eiid uint16) {
 	if l.reason == "" {
 		l.reason = reason
 	}
@@ -42,12 +42,12 @@ func (l *unknownLog) report(t movaTraffic, reason string, key propertyKey, eiid 
 	if !methodName.MatchString(method) {
 		method = "unknown"
 	}
-	m := unknownMessage{t.robot.did, t.robot.model, t.topicKind, method, reason, key.SIID, key.PIID, eiid}
+	m := unknownMessage{t.robot.robotID, t.robot.model, t.channel, method, reason, key.SIID, key.PIID, eiid}
 	if l.seen[m] {
 		return
 	}
 	l.seen[m] = true
-	attrs := []any{"device_id", m.did, "model", m.model, "channel", m.channel, "method", method, "reason", reason}
+	attrs := []any{"device_id", m.robotID, "model", m.model, "channel", m.channel, "method", method, "reason", reason}
 	if m.siid != 0 {
 		attrs = append(attrs, "siid", m.siid)
 	}
@@ -65,17 +65,17 @@ func (l *unknownLog) report(t movaTraffic, reason string, key propertyKey, eiid 
 
 // Inspect once per incoming robot message. Capture the full envelope only
 // once, even if several properties in it are unsupported.
-func (l *unknownLog) inspect(topic string, payload []byte, retained bool, robots map[string]movaRobot, capture *robotCapture) (movaTraffic, []publication, bool) {
+func (l *unknownLog) inspect(topic string, payload []byte, retained bool, robots map[string]robotIdentity, capture *robotCapture) (robotMessage, []publication, bool) {
 	if retained || !(strings.HasPrefix(topic, "/pair/") || strings.HasPrefix(topic, "/query/") || strings.HasPrefix(topic, "/status/")) {
-		return movaTraffic{}, nil, false
+		return robotMessage{}, nil, false
 	}
 	l.reason = ""
-	t, ok := parseMOVATraffic(topic, payload, false)
+	t, ok := parseRobotMessage(topic, payload, false)
 	var updates []publication
 	switch {
 	case !ok:
 		l.rejected(topic, payload)
-	case robots[t.robot.did].model != "" && robots[t.robot.did].model != t.robot.model:
+	case robots[t.robot.robotID].model != "" && robots[t.robot.robotID].model != t.robot.model:
 		l.report(t, "conflicting model", propertyKey{}, 0)
 		ok = false
 	default:
@@ -88,11 +88,11 @@ func (l *unknownLog) inspect(topic string, payload []byte, retained bool, robots
 // Log rejected robot envelopes without treating them as evidence of identity.
 func (l *unknownLog) rejected(topic string, payload []byte) {
 	parts := strings.SplitN(topic[1:], "/", 5)
-	t := movaTraffic{topicKind: parts[0]}
-	if len(parts) > 1 && movaDIDPattern.MatchString(parts[1]) {
-		t.robot.did = parts[1]
+	t := robotMessage{channel: parts[0]}
+	if len(parts) > 1 && robotIDPattern.MatchString(parts[1]) {
+		t.robot.robotID = parts[1]
 	}
-	if len(parts) >= 4 && movaModelKind(parts[3]) != "" {
+	if len(parts) >= 4 && robotKindFromModel(parts[3]) != "" {
 		t.robot.model = parts[3]
 	}
 	var envelope struct {
@@ -106,9 +106,9 @@ func (l *unknownLog) rejected(topic string, payload []byte) {
 	l.report(t, "unrecognized envelope", propertyKey{}, 0)
 }
 
-func (l *unknownLog) method(t movaTraffic) {
-	if t.topicKind == "pair" && t.method == "dev_start" ||
-		t.topicKind == "query" && (t.method == "local.query_time" || t.method == tmpUploadMethod && t.robot.profile().maps) {
+func (l *unknownLog) method(t robotMessage) {
+	if t.channel == "pair" && t.method == "dev_start" ||
+		t.channel == "query" && (t.method == "local.query_time" || t.method == tmpUploadMethod && t.robot.profile().maps) {
 		return
 	}
 	var event struct {

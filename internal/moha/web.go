@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"moha/internal/broker"
 )
 
 type webApp struct {
@@ -89,7 +91,7 @@ func (app *webApp) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	const maxSetupBytes = maxCAPEMBytes + (16 << 10)
+	const maxSetupBytes = broker.MaxCAPEMBytes + (16 << 10)
 	r.Body = http.MaxBytesReader(w, r.Body, maxSetupBytes)
 	if err := r.ParseMultipartForm(maxSetupBytes); err != nil && !errors.Is(err, http.ErrNotMultipart) {
 		var tooLarge *http.MaxBytesError
@@ -132,7 +134,7 @@ func readCAUpload(r *http.Request, field string) (string, error) {
 	if len(files) == 0 {
 		return "", nil
 	}
-	if len(files) != 1 || files[0].Size == 0 || files[0].Size > maxCAPEMBytes {
+	if len(files) != 1 || files[0].Size == 0 || files[0].Size > broker.MaxCAPEMBytes {
 		return "", errors.New("upload one non-empty CA file per broker, at most 64 KiB")
 	}
 	file, err := files[0].Open()

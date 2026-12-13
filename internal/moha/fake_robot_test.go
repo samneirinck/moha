@@ -10,34 +10,34 @@ import (
 // independent of discovery and command builders so a changed ID fails a test.
 // A single worker owns each robot's state.
 type fakeRobot struct {
-	did, model string
-	values     map[propertyKey]int
+	robotID, model string
+	values         map[propertyKey]int
 }
 
-func fakeV50(did string) *fakeRobot {
-	return &fakeRobot{did, "mova.vacuum.r2582a", map[propertyKey]int{
+func fakeV50(robotID string) *fakeRobot {
+	return &fakeRobot{robotID, "mova.vacuum.r2582a", map[propertyKey]int{
 		{2, 1}: 2, {2, 2}: 0, {3, 1}: 82, {3, 2}: 2, {4, 4}: 1, {4, 7}: 0, {7, 1}: 35,
 	}}
 }
 
-func fakeLiDAX(did string) *fakeRobot {
+func fakeLiDAX(robotID string) *fakeRobot {
 	// Identity and unsolicited status only. No verified mower commands yet.
-	return &fakeRobot{did, "mova.mower.g2529b", nil}
+	return &fakeRobot{robotID, "mova.mower.g2529b", nil}
 }
 
 func (r *fakeRobot) boot() publication {
-	return publication{topic: "/pair/" + r.did + "/uid/" + r.model + "/", payload: fmt.Sprintf(`{"id":1,"did":%q,"data":{"method":"dev_start","params":{"ver":"test-1"}}}`, r.did)}
+	return publication{topic: "/pair/" + r.robotID + "/uid/" + r.model + "/", payload: fmt.Sprintf(`{"id":1,"did":%q,"data":{"method":"dev_start","params":{"ver":"test-1"}}}`, r.robotID)}
 }
 
 func (r *fakeRobot) status(key propertyKey, value int) publication {
-	return publication{topic: "/status/" + r.did + "/uid/" + r.model + "/eu/", payload: fmt.Sprintf(`{"data":{"method":"properties_changed","params":[{"siid":%d,"piid":%d,"value":%d}]}}`, key.SIID, key.PIID, value)}
+	return publication{topic: "/status/" + r.robotID + "/uid/" + r.model + "/eu/", payload: fmt.Sprintf(`{"data":{"method":"properties_changed","params":[{"siid":%d,"piid":%d,"value":%d}]}}`, key.SIID, key.PIID, value)}
 }
 
 // handle returns the correlated RPC response followed by any unsolicited push.
 func (r *fakeRobot) handle(body []byte) ([]publication, error) {
 	var req movaEnvelope[json.RawMessage]
-	if json.Unmarshal(body, &req) != nil || req.DID != r.did || req.ID == 0 || r.values == nil {
-		return nil, fmt.Errorf("unexpected request for %s: %s", r.did, body)
+	if json.Unmarshal(body, &req) != nil || req.RobotID != r.robotID || req.ID == 0 || r.values == nil {
+		return nil, fmt.Errorf("unexpected request for %s: %s", r.robotID, body)
 	}
 	var result any
 	var push publication
@@ -52,10 +52,10 @@ func (r *fakeRobot) handle(body []byte) ([]publication, error) {
 		}
 		var items []map[string]any
 		for _, f := range fields {
-			if f.DID != r.did {
-				return nil, fmt.Errorf("wrong property target %q", f.DID)
+			if f.RobotID != r.robotID {
+				return nil, fmt.Errorf("wrong property target %q", f.RobotID)
 			}
-			item := map[string]any{"siid": f.SIID, "piid": f.PIID, "did": r.did, "code": -1}
+			item := map[string]any{"siid": f.SIID, "piid": f.PIID, "did": r.robotID, "code": -1}
 			if req.Method == "get_properties" {
 				if v, ok := r.values[f.propertyKey]; ok {
 					item["code"], item["value"] = 0, v
@@ -78,7 +78,7 @@ func (r *fakeRobot) handle(body []byte) ([]publication, error) {
 		result = items
 	case "action":
 		var action actionRequest
-		if json.Unmarshal(req.Params, &action) != nil || action.DID != r.did || len(action.In) != 0 {
+		if json.Unmarshal(req.Params, &action) != nil || action.RobotID != r.robotID || len(action.In) != 0 {
 			return nil, fmt.Errorf("unexpected action: %s", body)
 		}
 		code := 0
@@ -103,7 +103,7 @@ func (r *fakeRobot) handle(body []byte) ([]publication, error) {
 	if err != nil {
 		return nil, err
 	}
-	reply := publication{topic: "/recv/" + r.did + "/uid/" + r.model + "/eu/", payload: fmt.Sprintf(`{"id":%d,"data":{"result":%s}}`, req.ID, raw)}
+	reply := publication{topic: "/recv/" + r.robotID + "/uid/" + r.model + "/eu/", payload: fmt.Sprintf(`{"id":%d,"data":{"result":%s}}`, req.ID, raw)}
 	messages := []publication{reply}
 	if push.topic != "" {
 		messages = append(messages, push)
@@ -126,15 +126,15 @@ func TestFakeRobotIsolation(t *testing.T) {
 	a, b, mower := fakeV50("101"), fakeV50("102"), fakeLiDAX("103")
 	for _, r := range []*fakeRobot{a, b, mower} {
 		msg := r.boot()
-		traffic, ok := parseMOVATraffic(msg.topic, []byte(msg.payload), false)
-		if !ok || traffic.robot.did != r.did || traffic.robot.model != r.model {
+		traffic, ok := parseRobotMessage(msg.topic, []byte(msg.payload), false)
+		if !ok || traffic.robot.robotID != r.robotID || traffic.robot.model != r.model {
 			t.Fatal(msg)
 		}
 	}
 	cmd := []byte(`{"did":"101","id":42,"method":"action","params":{"did":"101","siid":2,"aiid":1}}`)
 	for _, r := range []*fakeRobot{b, mower} {
 		if _, err := r.handle(cmd); err == nil {
-			t.Fatalf("%s accepted another robot's command", r.did)
+			t.Fatalf("%s accepted another robot's command", r.robotID)
 		}
 	}
 	messages, err := a.handle(cmd)

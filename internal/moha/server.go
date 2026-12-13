@@ -1,4 +1,4 @@
-// Package moha runs the web setup server and MQTT device.
+// Package moha bridges MOVA and Dreame robots to Home Assistant over MQTT.
 package moha
 
 import (
@@ -13,16 +13,16 @@ import (
 	"time"
 )
 
-// Run loads settings and serves HTTP and MQTT until ctx is canceled or HTTP fails.
-func Run(ctx context.Context) error {
+// runService loads settings and runs the HTTP server and MQTT bridge.
+func runService(ctx context.Context) error {
 	path := envOr("MOHA_CONFIG", "config.json")
-	id := envOr("MOHA_DEVICE_ID", "moha")
-	if !regexp.MustCompile(`^[a-zA-Z0-9_-]{1,23}$`).MatchString(id) {
+	bridgeID := envOr("MOHA_DEVICE_ID", "moha")
+	if !regexp.MustCompile(`^[a-zA-Z0-9_-]{1,23}$`).MatchString(bridgeID) {
 		return errors.New("MOHA_DEVICE_ID must be 1–23 letters, digits, underscores or hyphens")
 	}
 	cfg, err := loadConfig(path, config{
-		MQTTURL:      os.Getenv("MQTT_URL"),
-		MOVADeviceID: os.Getenv("MOVA_DEVICE_ID"),
+		MQTTURL: os.Getenv("MQTT_URL"),
+		RobotID: os.Getenv("MOVA_DEVICE_ID"),
 	})
 	if err != nil {
 		return err
@@ -46,12 +46,12 @@ func Run(ctx context.Context) error {
 	}
 	defer cfg.capture.close()
 	addr := envOr("HTTP_ADDR", ":8080")
-	return serve(ctx, func(ctx context.Context) (net.Listener, error) {
+	return serveHTTPAndMQTT(ctx, func(ctx context.Context) (net.Listener, error) {
 		return (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
-	}, cfg, path, id)
+	}, cfg, path, bridgeID)
 }
 
-func serve(ctx context.Context, listen func(context.Context) (net.Listener, error), cfg config, path, id string) error {
+func serveHTTPAndMQTT(ctx context.Context, listen func(context.Context) (net.Listener, error), cfg config, path, bridgeID string) error {
 	app := &webApp{configPath: path, ready: make(chan config, 1), configured: cfg.MQTTURL != ""}
 
 	ctx, cancel := context.WithCancel(ctx)
@@ -65,7 +65,7 @@ func serve(ctx context.Context, listen func(context.Context) (net.Listener, erro
 			select {
 			case mqttConfig = <-app.ready:
 				// Web setup supplies broker settings only; keep any startup default.
-				mqttConfig.MOVADeviceID = cfg.MOVADeviceID
+				mqttConfig.RobotID = cfg.RobotID
 				mqttConfig.capture = cfg.capture
 				mqttConfig.uploads = cfg.uploads
 				mqttConfig.savedMapDir = cfg.savedMapDir
@@ -75,7 +75,7 @@ func serve(ctx context.Context, listen func(context.Context) (net.Listener, erro
 				return
 			}
 		}
-		runMQTT(ctx, mqttConfig, id, path+".devices.json", &app.online)
+		runMQTT(ctx, mqttConfig, bridgeID, path+".devices.json", &app.online)
 	}()
 
 	handler := app.handler()

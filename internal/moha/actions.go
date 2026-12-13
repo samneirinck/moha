@@ -18,10 +18,10 @@ type actionInput struct {
 }
 
 type actionRequest struct {
-	DID  string        `json:"did"`
-	SIID uint16        `json:"siid"`
-	AIID uint16        `json:"aiid"`
-	In   []actionInput `json:"in,omitempty"`
+	RobotID string        `json:"did"`
+	SIID    uint16        `json:"siid"`
+	AIID    uint16        `json:"aiid"`
+	In      []actionInput `json:"in,omitempty"`
 }
 
 func findRobot(ctx context.Context, cfg config) (json.RawMessage, error) {
@@ -34,7 +34,7 @@ func playTestSound(ctx context.Context, cfg config) (json.RawMessage, error) {
 
 func callAudioAction(ctx context.Context, cfg config, aiid uint16) (json.RawMessage, error) {
 	result, err := callMOVA(ctx, cfg, "action", actionRequest{
-		DID: cfg.MOVADeviceID, SIID: 7, AIID: aiid,
+		RobotID: cfg.RobotID, SIID: 7, AIID: aiid,
 	})
 	if err != nil {
 		return nil, err

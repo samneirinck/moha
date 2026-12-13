@@ -2,7 +2,7 @@
 
 Use `moha serve` to start the Home Assistant service. Running `moha` with no arguments does the same thing.
 
-Use the same `MQTT_URL` or saved broker configuration as Moha. Replace the example device ID with yours.
+Use the same `MQTT_URL` or saved broker configuration as Moha. Replace the example with your numeric robot ID, the `did` in its MQTT messages.
 
 ```sh
 export MOVA_DEVICE_ID=1234567890

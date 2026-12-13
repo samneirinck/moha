@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"moha/internal/broker"
 )
 
 func TestSetup(t *testing.T) {
@@ -106,24 +108,24 @@ func TestSetupCAUpload(t *testing.T) {
 		return w
 	}
 
-	const broker = "mqtts://broker"
+	const brokerURL = "mqtts://broker"
 	for _, tc := range []struct {
 		broker, contents string
 		wantStatus       int
 	}{
-		{broker, "not a certificate", http.StatusBadRequest},
+		{brokerURL, "not a certificate", http.StatusBadRequest},
 		{"mqtt://broker", caPEM, http.StatusBadRequest},
-		{broker, "", http.StatusBadRequest},
-		{broker, strings.Repeat("x", maxCAPEMBytes+1), http.StatusBadRequest},
-		{broker, strings.Repeat("x", 220<<10), http.StatusRequestEntityTooLarge},
-		{broker, caPEM, http.StatusSeeOther},
+		{brokerURL, "", http.StatusBadRequest},
+		{brokerURL, strings.Repeat("x", broker.MaxCAPEMBytes+1), http.StatusBadRequest},
+		{brokerURL, strings.Repeat("x", 220<<10), http.StatusRequestEntityTooLarge},
+		{brokerURL, caPEM, http.StatusSeeOther},
 	} {
 		if w := post(tc.broker, tc.contents); w.Code != tc.wantStatus {
 			t.Fatalf("setup returned %d, want %d", w.Code, tc.wantStatus)
 		}
 	}
 
-	want := config{MQTTURL: broker, MQTTCAPEM: caPEM}
+	want := config{MQTTURL: brokerURL, MQTTCAPEM: caPEM}
 	select {
 	case cfg := <-app.ready:
 		if cfg != want {

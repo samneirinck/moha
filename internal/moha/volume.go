@@ -11,27 +11,27 @@ import (
 // min 1, max 100, step 1. Do not expose a generic property writer.
 const volumeMin, volumeMax = 1, 100
 
-func volumeCommandTopic(did string) string { return movaStateTopic(did, "volume/set") }
+func volumeCommandTopic(robotID string) string { return robotStateTopic(robotID, "volume/set") }
 func volumeTarget(topic string, payload []byte, retained bool) (string, int) {
-	rest, ok := strings.CutPrefix(topic, movaTopicPrefix)
-	did, ok2 := strings.CutSuffix(rest, "/volume/set")
-	if retained || !ok || !ok2 || !movaDIDPattern.MatchString(did) || len(payload) > 3 {
+	rest, ok := strings.CutPrefix(topic, robotTopicPrefix)
+	robotID, ok2 := strings.CutSuffix(rest, "/volume/set")
+	if retained || !ok || !ok2 || !robotIDPattern.MatchString(robotID) || len(payload) > 3 {
 		return "", 0
 	}
 	n, err := strconv.ParseUint(string(payload), 10, 8)
 	if err != nil || n < volumeMin || n > volumeMax {
 		return "", 0
 	}
-	return did, int(n)
+	return robotID, int(n)
 }
 
 type volumeResult struct {
-	did    string
-	update publication
-	err    error
+	robotID string
+	update  publication
+	err     error
 }
 
-func (robot movaRobot) writeVolume(ctx context.Context, cfg config, level int) (publication, error) {
+func (robot robotIdentity) writeVolume(ctx context.Context, cfg config, level int) (publication, error) {
 	if level < volumeMin || level > volumeMax {
 		return publication{}, errors.New("volume out of range")
 	}

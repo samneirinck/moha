@@ -9,20 +9,20 @@ import (
 )
 
 const (
-	findRobotPress  = "PRESS"
-	findRobotSuffix = "/find_robot/set"
-	movaTopicPrefix = "moha/mova/"
+	findRobotPress   = "PRESS"
+	findRobotSuffix  = "/find_robot/set"
+	robotTopicPrefix = "moha/mova/"
 )
 
 var movaModelPattern = regexp.MustCompile(`^(mova|dreame)\.(vacuum|mower)\.[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$`)
 
-type movaRobot struct {
-	did, model, kind, firmware string
+type robotIdentity struct {
+	robotID, model, kind, firmware string
 }
 
-func (r movaRobot) isVacuum() bool { return r.kind == "vacuum" }
+func (r robotIdentity) isVacuum() bool { return r.kind == "vacuum" }
 
-func movaModelKind(model string) string {
+func robotKindFromModel(model string) string {
 	if len(model) <= 128 {
 		if parts := movaModelPattern.FindStringSubmatch(model); parts != nil {
 			return parts[2]
@@ -31,66 +31,68 @@ func movaModelKind(model string) string {
 	return ""
 }
 
-func movaStateTopic(did, entity string) string { return movaTopicPrefix + did + "/" + entity }
+func robotStateTopic(robotID, entity string) string { return robotTopicPrefix + robotID + "/" + entity }
 
-func findRobotCommandTopic(did string) string { return movaTopicPrefix + did + findRobotSuffix }
+func findRobotCommandTopic(robotID string) string {
+	return robotTopicPrefix + robotID + findRobotSuffix
+}
 
 func findRobotTarget(topic string, payload []byte, retained bool) string {
-	rest, prefix := strings.CutPrefix(topic, movaTopicPrefix)
-	did, suffix := strings.CutSuffix(rest, findRobotSuffix)
-	if retained || !prefix || !suffix || !movaDIDPattern.MatchString(did) || string(payload) != findRobotPress {
+	rest, prefix := strings.CutPrefix(topic, robotTopicPrefix)
+	robotID, suffix := strings.CutSuffix(rest, findRobotSuffix)
+	if retained || !prefix || !suffix || !robotIDPattern.MatchString(robotID) || string(payload) != findRobotPress {
 		return ""
 	}
-	return did
+	return robotID
 }
 
-type movaTraffic struct {
-	robot             movaRobot
-	topicKind, method string
-	requestID         *uint64
-	params            json.RawMessage
+type robotMessage struct {
+	robot           robotIdentity
+	channel, method string
+	requestID       *uint64
+	params          json.RawMessage
 }
 
-func parseMOVATraffic(topic string, payload []byte, retained bool) (movaTraffic, bool) {
+func parseRobotMessage(topic string, payload []byte, retained bool) (robotMessage, bool) {
 	if retained || !strings.HasPrefix(topic, "/") {
-		return movaTraffic{}, false
+		return robotMessage{}, false
 	}
 	parts := strings.Split(strings.TrimSuffix(topic[1:], "/"), "/")
-	if len(parts) < 4 || !movaDIDPattern.MatchString(parts[1]) {
-		return movaTraffic{}, false
+	if len(parts) < 4 || !robotIDPattern.MatchString(parts[1]) {
+		return robotMessage{}, false
 	}
-	topicKind, did, model := parts[0], parts[1], parts[3]
-	if !((topicKind == "pair" && len(parts) == 4) ||
-		((topicKind == "status" || topicKind == "query") && len(parts) == 5 && parts[4] != "")) {
-		return movaTraffic{}, false
+	channel, robotID, model := parts[0], parts[1], parts[3]
+	if !((channel == "pair" && len(parts) == 4) ||
+		((channel == "status" || channel == "query") && len(parts) == 5 && parts[4] != "")) {
+		return robotMessage{}, false
 	}
-	kind := movaModelKind(model)
+	kind := robotKindFromModel(model)
 	if kind == "" {
-		return movaTraffic{}, false
+		return robotMessage{}, false
 	}
 	var message struct {
-		ID   *uint64     `json:"id"`
-		DID  json.Number `json:"did"`
-		Data struct {
+		ID      *uint64     `json:"id"`
+		RobotID json.Number `json:"did"`
+		Data    struct {
 			ID     *uint64         `json:"id"`
 			Method string          `json:"method"`
 			Params json.RawMessage `json:"params"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(payload, &message); err != nil || message.Data.Method == "" ||
-		(string(message.DID) != did && !(topicKind != "pair" && message.DID == "")) {
-		return movaTraffic{}, false
+		(string(message.RobotID) != robotID && !(channel != "pair" && message.RobotID == "")) {
+		return robotMessage{}, false
 	}
-	traffic := movaTraffic{
-		robot: movaRobot{did: did, model: model, kind: kind}, topicKind: topicKind,
+	traffic := robotMessage{
+		robot: robotIdentity{robotID: robotID, model: model, kind: kind}, channel: channel,
 		method: message.Data.Method, requestID: message.ID, params: message.Data.Params,
 	}
 	if traffic.requestID == nil {
 		traffic.requestID = message.Data.ID
 	}
-	if topicKind == "pair" {
+	if channel == "pair" {
 		if traffic.requestID == nil || traffic.method != "dev_start" {
-			return movaTraffic{}, false
+			return robotMessage{}, false
 		}
 		var params struct {
 			Version string `json:"ver"`
@@ -103,24 +105,24 @@ func parseMOVATraffic(topic string, payload []byte, retained bool) (movaTraffic,
 }
 
 // reply handles only known local protocol requests, not arbitrary cloud queries.
-func (traffic movaTraffic) reply(now time.Time) (publication, bool) {
+func (traffic robotMessage) reply(now time.Time) (publication, bool) {
 	if traffic.requestID == nil {
 		return publication{}, false
 	}
-	topic := "/result/" + traffic.robot.did + "/"
+	topic := "/result/" + traffic.robot.robotID + "/"
 	id := strconv.FormatUint(*traffic.requestID, 10)
 	switch {
-	case traffic.topicKind == "pair" && traffic.method == "dev_start":
+	case traffic.channel == "pair" && traffic.method == "dev_start":
 		return publication{topic, `{"id":` + id + `}`, false}, true
-	case traffic.topicKind == "query" && traffic.method == "local.query_time":
+	case traffic.channel == "query" && traffic.method == "local.query_time":
 		return publication{topic, `{"id":` + id + `,"method":"local.time","params":` + strconv.FormatInt(now.Unix(), 10) + `}`, false}, true
 	default:
 		return publication{}, false
 	}
 }
 
-func (t movaTraffic) stateUpdates(unknown *unknownLog) []publication {
-	if t.topicKind != "status" || t.method != "properties_changed" {
+func (t robotMessage) stateUpdates(unknown *unknownLog) []publication {
+	if t.channel != "status" || t.method != "properties_changed" {
 		unknown.method(t)
 		return nil
 	}
@@ -131,12 +133,12 @@ func (t movaTraffic) stateUpdates(unknown *unknownLog) []publication {
 	}
 	var updates []publication
 	for _, raw := range fields {
-		var field liveMapField
+		var field robotPropertyValue
 		if json.Unmarshal(raw, &field) != nil || field.SIID == 0 || field.PIID == 0 {
 			unknown.report(t, "invalid property", propertyKey{}, 0)
 			continue
 		}
-		if field.DID != "" && string(field.DID) != t.robot.did || field.Code != nil && *field.Code != 0 {
+		if field.RobotID != "" && string(field.RobotID) != t.robot.robotID || field.Code != nil && *field.Code != 0 {
 			continue
 		}
 		if t.robot.isVacuum() {

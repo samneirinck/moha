@@ -28,6 +28,6 @@ MQTT_URL=mqtt://broker.local:1883 go run ./cmd/moha
 
 Use the same listener as Home Assistant. Without `MQTT_URL`, Moha uses the saved URL or `mqtt://localhost:1883`.
 
-Persist `config.json` and `config.json.devices.json` together. Moha rediscovers known devices on restart. Availability reflects Moha's broker connection, not each robot's connectivity.
+Persist `config.json` and the robot registry (`config.json.devices.json`) together. Moha republishes Home Assistant discovery for the robots in its registry on restart. Availability reflects Moha's broker connection, not each robot's connectivity.
 
 **Privacy:** [Message capture](capture.md) is on by default for unhandled traffic.

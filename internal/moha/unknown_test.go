@@ -12,8 +12,8 @@ import (
 func TestUnknownRobotMessages(t *testing.T) {
 	var out bytes.Buffer
 	log := &unknownLog{logger: slog.New(slog.NewTextHandler(&out, nil))}
-	robot := movaRobot{did: "123", model: v50Model, kind: "vacuum"}
-	traffic := movaTraffic{robot: robot, topicKind: "status", method: "properties_changed", params: json.RawMessage(`[
+	robot := robotIdentity{robotID: "123", model: v50Model, kind: "vacuum"}
+	traffic := robotMessage{robot: robot, channel: "status", method: "properties_changed", params: json.RawMessage(`[
 		{"siid":6,"piid":1,"value":"private-map"},
 		{"siid":6,"piid":3,"value":"private-url"},
 		{"siid":91,"piid":7,"value":"private-property"},
@@ -27,13 +27,13 @@ func TestUnknownRobotMessages(t *testing.T) {
 			t.Fatalf("updates: %+v", updates)
 		}
 	}
-	for _, msg := range []movaTraffic{
-		{robot: robot, topicKind: "pair", method: "dev_start"},
-		{robot: robot, topicKind: "query", method: "local.query_time"},
-		{robot: robot, topicKind: "query", method: tmpUploadMethod},
-		{robot: robot, topicKind: "query", method: "local.new_method", params: json.RawMessage(`{"token":"private-token"}`)},
-		{robot: robot, topicKind: "status", method: "event_occured", params: json.RawMessage(`{"siid":4,"eiid":25,"arguments":["private-event"]}`)},
-		{robot: movaRobot{did: "456", model: lidax800Model, kind: "mower"}, topicKind: "status", method: "properties_changed", params: json.RawMessage(`[{"siid":3,"piid":1,"value":71}]`)},
+	for _, msg := range []robotMessage{
+		{robot: robot, channel: "pair", method: "dev_start"},
+		{robot: robot, channel: "query", method: "local.query_time"},
+		{robot: robot, channel: "query", method: tmpUploadMethod},
+		{robot: robot, channel: "query", method: "local.new_method", params: json.RawMessage(`{"token":"private-token"}`)},
+		{robot: robot, channel: "status", method: "event_occured", params: json.RawMessage(`{"siid":4,"eiid":25,"arguments":["private-event"]}`)},
+		{robot: robotIdentity{robotID: "456", model: lidax800Model, kind: "mower"}, channel: "status", method: "properties_changed", params: json.RawMessage(`[{"siid":3,"piid":1,"value":71}]`)},
 	} {
 		msg.stateUpdates(log)
 	}
@@ -69,13 +69,13 @@ func TestRejectedRobotMessages(t *testing.T) {
 func TestUnknownLogLimit(t *testing.T) {
 	log := &unknownLog{logger: slog.New(slog.DiscardHandler)}
 	for i := 1; i <= unknownLimit+1; i++ {
-		log.report(movaTraffic{}, "test", propertyKey{1, uint16(i)}, 0)
+		log.report(robotMessage{}, "test", propertyKey{1, uint16(i)}, 0)
 	}
 	if len(log.seen) != unknownLimit {
 		t.Fatal(len(log.seen))
 	}
 	log.reset = time.Time{}
-	log.report(movaTraffic{}, "test", propertyKey{1, 1}, 0)
+	log.report(robotMessage{}, "test", propertyKey{1, 1}, 0)
 	if len(log.seen) != 1 {
 		t.Fatal("log did not reset")
 	}

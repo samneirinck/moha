@@ -20,29 +20,29 @@ func testAppSetting(t *testing.T, key string) appSetting {
 }
 
 func TestAppSettingCatalog(t *testing.T) {
-	r := movaRobot{did: "123", model: v50Model, kind: "vacuum"}
+	r := robotIdentity{robotID: "123", model: v50Model, kind: "vacuum"}
 	seen := make(map[propertyKey]bool)
 	for _, s := range v50AppSettings {
-		if seen[s.property] || !slices.Contains(initialKeys(r), s.property) {
+		if seen[s.property] || !slices.Contains(startupPropertyKeys(r), s.property) {
 			t.Errorf("duplicate or missing initial property for %s", s.key)
 		}
 		seen[s.property] = true
-		component, cfg := s.discovery(r.did)
+		component, cfg := s.discovery(r.robotID)
 		payload := "ON"
 		if len(s.options) > 0 {
 			payload = s.options[0].label
 		}
 		topic := cfg["command_topic"].(string)
-		did, cmd := robotProfiles[v50Model].nativeVacuumTarget(topic, []byte(payload), false)
-		if did != r.did || cmd.word != vacuumAppSetting || v50AppSettings[cmd.setting].key != s.key {
-			t.Fatalf("bad route: %s %s %+v", component, did, cmd)
+		robotID, cmd := robotProfiles[v50Model].parseVacuumControlCommand(topic, []byte(payload), false)
+		if robotID != r.robotID || cmd.commandName != vacuumAppSetting || v50AppSettings[cmd.setting].key != s.key {
+			t.Fatalf("bad route: %s %s %+v", component, robotID, cmd)
 		}
-		if did, _ := robotProfiles[v50Model].nativeVacuumTarget(topic, []byte(payload), true); did != "" {
+		if robotID, _ := robotProfiles[v50Model].parseVacuumControlCommand(topic, []byte(payload), true); robotID != "" {
 			t.Fatalf("accepted retained setting %s", s.key)
 		}
 	}
 	for _, suffix := range []string{"multi_floor_map", "camera", "reset_map", "unknown"} {
-		if did, _ := robotProfiles[v50Model].nativeVacuumTarget("moha/mova/123/settings/"+suffix+"/set", []byte("ON"), false); did != "" {
+		if robotID, _ := robotProfiles[v50Model].parseVacuumControlCommand("moha/mova/123/settings/"+suffix+"/set", []byte("ON"), false); robotID != "" {
 			t.Fatalf("accepted unlisted setting %s", suffix)
 		}
 	}

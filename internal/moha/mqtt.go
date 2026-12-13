@@ -13,6 +13,8 @@ import (
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
+
+	"moha/internal/broker"
 )
 
 type publication struct {
@@ -20,42 +22,42 @@ type publication struct {
 	retained       bool
 }
 
-func mqttAnnouncements(id, availability string, robots map[string]movaRobot, valetudo bool) []publication {
+func mqttAnnouncements(bridgeID, availability string, robots map[string]robotIdentity, valetudo bool) []publication {
 	// Clear the old retained discovery config so Home Assistant removes the
 	// standalone Moha connectivity entity on upgrade.
-	messages := []publication{{"homeassistant/binary_sensor/" + id + "_connectivity/config", "", true}}
-	for _, did := range slices.Sorted(maps.Keys(robots)) {
-		robot := robots[did]
-		messages = append(messages, movaDiscovery(robot, availability, valetudo)...)
+	messages := []publication{{"homeassistant/binary_sensor/" + bridgeID + "_connectivity/config", "", true}}
+	for _, robotID := range slices.Sorted(maps.Keys(robots)) {
+		robot := robots[robotID]
+		messages = append(messages, homeAssistantDiscovery(robot, availability, valetudo)...)
 		if robot.firmware != "" {
-			messages = append(messages, publication{movaStateTopic(did, "firmware"), robot.firmware, true})
+			messages = append(messages, publication{robotStateTopic(robotID, "firmware"), robot.firmware, true})
 		}
 	}
 	return append(messages, publication{availability, "online", true})
 }
 
-func runMQTT(ctx context.Context, cfg config, id, devicesPath string, online *atomic.Bool) {
-	broker, err := cfg.broker()
+func runMQTT(ctx context.Context, cfg config, bridgeID, robotRegistryPath string, online *atomic.Bool) {
+	connection, err := cfg.broker()
 	if err != nil {
 		slog.Error("invalid MQTT settings", "error", err)
 		return
 	}
-	registry, err := loadDevices(devicesPath, broker.endpoint)
+	registry, err := loadRobotRegistry(robotRegistryPath, connection.Endpoint())
 	if err != nil {
 		slog.Warn("could not load robot registry; using live discovery", "error", err)
 	}
-	// A configured DID is a seed, not an allowlist or a declaration of model.
-	if _, known := registry.robots[cfg.MOVADeviceID]; cfg.MOVADeviceID != "" && !known {
-		registry.robots[cfg.MOVADeviceID] = movaRobot{did: cfg.MOVADeviceID}
+	// A configured robot ID seeds discovery; it does not restrict discovery or identify the model.
+	if _, known := registry.robots[cfg.RobotID]; cfg.RobotID != "" && !known {
+		registry.robots[cfg.RobotID] = robotIdentity{robotID: cfg.RobotID}
 	}
-	availability := "moha/" + id + "/availability"
+	availability := "moha/" + bridgeID + "/availability"
 	for ctx.Err() == nil {
 		lost := make(chan error, 1)
-		opts := clientOptions(broker, id).
+		opts := connection.ClientOptions(bridgeID).
 			SetWill(availability, "offline", 1, true).
 			SetConnectionLostHandler(func(_ mqtt.Client, err error) { lost <- err })
 
-		err := mqttSession(ctx, mqtt.NewClient(opts), lost, cfg, mqttAnnouncements(id, availability, registry.robots, cfg.valetudoMap), availability, registry, online)
+		err := mqttSession(ctx, mqtt.NewClient(opts), lost, cfg, mqttAnnouncements(bridgeID, availability, registry.robots, cfg.valetudoMap), availability, registry, online)
 		if ctx.Err() != nil {
 			return
 		}
@@ -67,35 +69,7 @@ func runMQTT(ctx context.Context, cfg config, id, devicesPath string, online *at
 	}
 }
 
-func clientOptions(broker brokerSettings, id string) *mqtt.ClientOptions {
-	return mqtt.NewClientOptions().
-		AddBroker(broker.endpoint).
-		SetClientID(id).
-		SetUsername(broker.username).
-		SetPassword(broker.password).
-		SetTLSConfig(broker.tlsConfig).
-		SetProtocolVersion(4). // MQTT 3.1.1
-		SetAutoReconnect(false).
-		SetConnectTimeout(3 * time.Second).
-		SetWriteTimeout(3 * time.Second).
-		SetKeepAlive(15 * time.Second).
-		SetPingTimeout(5 * time.Second)
-}
-
-func waitMQTT(ctx context.Context, token mqtt.Token) error {
-	timer := time.NewTimer(3 * time.Second)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return context.Cause(ctx)
-	case <-timer.C:
-		return errors.New("MQTT operation timed out")
-	case <-token.Done():
-		return token.Error()
-	}
-}
-
-func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg config, messages []publication, availability string, registry *deviceRegistry, online *atomic.Bool) error {
+func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg config, messages []publication, availability string, registry *robotRegistry, online *atomic.Bool) error {
 	token := client.Connect()
 	token.Wait() // A single attempt, bounded by the MQTT client's connect timeout.
 	if err := token.Error(); err != nil {
@@ -115,31 +89,31 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 		started time.Time
 	}
 	findJobs := make(map[string]findJob)
-	var initialWorkers sync.WaitGroup
-	initialResults := make(chan initialProperties)
+	var sessionWorkers sync.WaitGroup
+	startupReadResults := make(chan startupPropertyRead)
 	// Keep vacuum commands ordered without blocking discovery or telemetry.
 	type vacuumJob struct{ pending string }
 	vacuumJobs := make(map[string]*vacuumJob)
 	type vacuumResult struct {
-		did, word string
-		started   time.Time
-		update    publication
-		mapReply  json.RawMessage
-		err       error
+		robotID, commandName string
+		started              time.Time
+		update               publication
+		mapReply             json.RawMessage
+		err                  error
 	}
 	vacuumResults := make(chan vacuumResult)
-	startVacuumCommand := func(did string, cmd nativeVacuumCommand) {
-		robot := registry.robots[did]
-		vacuumJobs[did] = &vacuumJob{}
+	startVacuumCommand := func(robotID string, cmd vacuumCommand) {
+		robot := registry.robots[robotID]
+		vacuumJobs[robotID] = &vacuumJob{}
 		target := cfg
-		target.MOVADeviceID = did
-		initialWorkers.Go(func() {
+		target.RobotID = robotID
+		sessionWorkers.Go(func() {
 			requestCtx, stop := context.WithTimeout(ctx, movaCommandTimeout)
 			defer stop()
 			started := time.Now()
-			update, reply, err := robot.sendNativeVacuumCommand(requestCtx, target, cmd)
+			update, reply, err := robot.applyVacuumCommand(requestCtx, target, cmd)
 			select {
-			case vacuumResults <- vacuumResult{did, cmd.word, started, update, reply, err}:
+			case vacuumResults <- vacuumResult{robotID, cmd.commandName, started, update, reply, err}:
 			case <-ctx.Done():
 			}
 		})
@@ -152,39 +126,39 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 	}
 	volumeJobs := make(map[string]*volumeJob)
 	volumeResults := make(chan volumeResult)
-	startVolume := func(did string, level int) {
-		robot := registry.robots[did]
-		volumeJobs[did] = &volumeJob{}
+	startVolume := func(robotID string, level int) {
+		robot := registry.robots[robotID]
+		volumeJobs[robotID] = &volumeJob{}
 		target := cfg
-		target.MOVADeviceID = did
-		initialWorkers.Go(func() {
+		target.RobotID = robotID
+		sessionWorkers.Go(func() {
 			requestCtx, stop := context.WithTimeout(ctx, 2*movaCommandTimeout)
 			defer stop()
 			update, err := robot.writeVolume(requestCtx, target, level)
 			select {
-			case volumeResults <- volumeResult{did, update, err}:
+			case volumeResults <- volumeResult{robotID, update, err}:
 			case <-ctx.Done():
 			}
 		})
 	}
 	// A nil entry records a completed attempt. During a read, remember which
 	// state topics got pushes so the initial snapshot cannot overwrite them.
-	initialReads := make(map[string]map[string]bool)
-	startInitialRead := func(robot movaRobot) {
-		if _, attempted := initialReads[robot.did]; attempted || !robot.isVacuum() {
+	startupReads := make(map[string]map[string]bool)
+	startStartupRead := func(robot robotIdentity) {
+		if _, attempted := startupReads[robot.robotID]; attempted || !robot.isVacuum() {
 			return
 		}
-		initialReads[robot.did] = make(map[string]bool)
+		startupReads[robot.robotID] = make(map[string]bool)
 		target := cfg
-		target.MOVADeviceID = robot.did
-		initialWorkers.Go(func() { readInitialVacuum(ctx, target, robot, initialResults) })
+		target.RobotID = robot.robotID
+		sessionWorkers.Go(func() { readStartupProperties(ctx, target, robot, startupReadResults) })
 	}
 	defer func() {
 		cancel(nil)
 		for _, job := range findJobs {
 			<-job.done
 		}
-		initialWorkers.Wait()
+		sessionWorkers.Wait()
 	}()
 	inbox := make(chan mqtt.Message, 32)
 	if err := subscribeMOVA(ctx, client, inbox, cancel); err != nil {
@@ -201,18 +175,18 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 	unknown := &unknownLog{logger: slog.Default()}
 	var mapTick <-chan time.Time
 	mapsOnDisk := savedMapWatcher{dir: cfg.savedMapDir, valetudo: cfg.valetudoMap, skipPNG: !cfg.publishSavedMapPNG, seen: make(map[string]os.FileInfo)}
-	nativeStates := make(map[string]*nativeVacuumState)
-	stateFor := func(did string) *nativeVacuumState {
-		if nativeStates[did] == nil {
-			nativeStates[did] = &nativeVacuumState{}
+	vacuumStates := make(map[string]*vacuumEntityState)
+	stateFor := func(robotID string) *vacuumEntityState {
+		if vacuumStates[robotID] == nil {
+			vacuumStates[robotID] = &vacuumEntityState{}
 		}
-		return nativeStates[did]
+		return vacuumStates[robotID]
 	}
-	publishTelemetry := func(robot movaRobot, update publication) error {
-		if robot.profile().nativeControls {
-			state := stateFor(robot.did)
-			if state.observe(robot.did, update) {
-				merged := state.publication(robot.did)
+	publishTelemetry := func(robot robotIdentity, update publication) error {
+		if robot.profile().vacuumEntityControls {
+			state := stateFor(robot.robotID)
+			if state.observe(robot.robotID, update) {
+				merged := state.publication(robot.robotID)
 				if update.topic == merged.topic {
 					return publish(ctx, client, merged)
 				}
@@ -224,29 +198,29 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 		return publish(ctx, client, update)
 	}
 	type liveResult struct {
-		did     string
+		robotID string
 		started time.Time
 		reply   json.RawMessage
 	}
 	liveResults := make(chan liveResult)
-	pollLiveMap := func(robot movaRobot) {
+	pollLiveMap := func(robot robotIdentity) {
 		if !mapsOnDisk.valetudo || !robot.profile().maps {
 			return
 		}
 		now := time.Now()
-		l := mapsOnDisk.live[robot.did]
-		if _, ok := mapsOnDisk.cached[robot.did]; !ok || l == nil || !l.active || l.polling || now.Sub(l.lastPoll) < liveMapPollInterval || (l.current(now).valid && now.Sub(l.poseAt) < liveMapPollInterval) {
+		l := mapsOnDisk.live[robot.robotID]
+		if _, ok := mapsOnDisk.cached[robot.robotID]; !ok || l == nil || !l.active || l.polling || now.Sub(l.lastPoll) < liveMapPollInterval || (l.current(now).Valid && now.Sub(l.poseAt) < liveMapPollInterval) {
 			return
 		}
 		l.lastPoll, l.polling = now, true
 		target := cfg
-		target.MOVADeviceID = robot.did
-		initialWorkers.Go(func() {
+		target.RobotID = robot.robotID
+		sessionWorkers.Go(func() {
 			requestCtx, stop := context.WithTimeout(ctx, movaCommandTimeout)
 			defer stop()
 			reply, _ := sendMapRequest(requestCtx, target, liveMapInput)
 			select {
-			case liveResults <- liveResult{robot.did, now, reply}:
+			case liveResults <- liveResult{robot.robotID, now, reply}:
 			case <-ctx.Done():
 			}
 		})
@@ -258,10 +232,10 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 					return err
 				}
 			}
-			if robot.profile().nativeControls && robot.profile().maps {
-				state := stateFor(robot.did)
-				if state.setRooms(mapsOnDisk.cached[robot.did].rooms) {
-					if err := publish(ctx, client, state.publication(robot.did)); err != nil {
+			if robot.profile().vacuumEntityControls && robot.profile().maps {
+				state := stateFor(robot.robotID)
+				if state.setRooms(mapsOnDisk.cached[robot.robotID].rooms) {
+					if err := publish(ctx, client, state.publication(robot.robotID)); err != nil {
 						return err
 					}
 				}
@@ -279,7 +253,7 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 		}
 	}
 	for _, robot := range robots {
-		startInitialRead(robot)
+		startStartupRead(robot)
 	}
 	for ctx.Err() == nil {
 		select {
@@ -292,39 +266,39 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 				return err
 			}
 		case result := <-vacuumResults:
-			job := vacuumJobs[result.did]
-			delete(vacuumJobs, result.did)
+			job := vacuumJobs[result.robotID]
+			delete(vacuumJobs, result.robotID)
 			if result.err != nil {
-				slog.Warn("vacuum command failed", "device_id", result.did, "command", result.word, "error", result.err)
+				slog.Warn("vacuum command failed", "device_id", result.robotID, "command", result.commandName, "error", result.err)
 			} else if result.update.topic != "" {
-				if pushed := initialReads[result.did]; pushed != nil {
+				if pushed := startupReads[result.robotID]; pushed != nil {
 					pushed[result.update.topic] = true
 				}
-				if err := publishTelemetry(robots[result.did], result.update); err != nil {
+				if err := publishTelemetry(robots[result.robotID], result.update); err != nil {
 					return err
 				}
 			} else if len(result.mapReply) > 0 && mapsOnDisk.dir != "" {
-				l := mapsOnDisk.liveFor(result.did)
+				l := mapsOnDisk.liveFor(result.robotID)
 				if !l.poseAt.After(result.started) && !l.refAt.After(result.started) {
-					mapsOnDisk.observeMapReply(result.did, result.mapReply, result.started)
+					mapsOnDisk.observeMapReply(result.robotID, result.mapReply, result.started)
 				}
 			}
 			if job.pending != "" {
-				startVacuumCommand(result.did, nativeVacuumCommand{word: job.pending})
+				startVacuumCommand(result.robotID, vacuumCommand{commandName: job.pending})
 			}
 		case result := <-liveResults:
-			l := mapsOnDisk.liveFor(result.did)
+			l := mapsOnDisk.liveFor(result.robotID)
 			l.polling = false
 			if l.active && len(result.reply) > 0 && !l.poseAt.After(result.started) && !l.refAt.After(result.started) {
-				mapsOnDisk.observeMapReply(result.did, result.reply, result.started)
+				mapsOnDisk.observeMapReply(result.robotID, result.reply, result.started)
 			}
 		case result := <-volumeResults:
-			job := volumeJobs[result.did]
-			delete(volumeJobs, result.did)
+			job := volumeJobs[result.robotID]
+			delete(volumeJobs, result.robotID)
 			if result.err != nil {
-				slog.Warn("volume request failed", "device_id", result.did, "error", result.err)
+				slog.Warn("volume request failed", "device_id", result.robotID, "error", result.err)
 			} else if !job.pushed {
-				if pushed := initialReads[result.did]; pushed != nil {
+				if pushed := startupReads[result.robotID]; pushed != nil {
 					pushed[result.update.topic] = true
 				}
 				if err := publish(ctx, client, result.update); err != nil {
@@ -332,50 +306,50 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 				}
 			}
 			if job.pending != 0 {
-				startVolume(result.did, job.pending)
+				startVolume(result.robotID, job.pending)
 			}
-		case result := <-initialResults:
+		case result := <-startupReadResults:
 			for _, update := range result.updates {
-				if !initialReads[result.did][update.topic] {
-					mapsOnDisk.observeVacuumState(robots[result.did], update)
-					if err := publishTelemetry(robots[result.did], update); err != nil {
+				if !startupReads[result.robotID][update.topic] {
+					mapsOnDisk.observeVacuumState(robots[result.robotID], update)
+					if err := publishTelemetry(robots[result.robotID], update); err != nil {
 						return err
 					}
 				}
 			}
-			initialReads[result.did] = nil
+			startupReads[result.robotID] = nil
 		case msg := <-inbox:
-			if did, cmd := registry.vacuumTarget(msg.Topic(), msg.Payload(), msg.Retained()); did != "" {
-				if job := vacuumJobs[did]; job != nil {
-					job.pending = queueVacuumCommand(job.pending, cmd.word)
+			if robotID, cmd := registry.vacuumTarget(msg.Topic(), msg.Payload(), msg.Retained()); robotID != "" {
+				if job := vacuumJobs[robotID]; job != nil {
+					job.pending = queueVacuumCommand(job.pending, cmd.commandName)
 					continue
 				}
-				if cmd.word == vacuumSpot && !cmd.bindSpot(mapsOnDisk.cached[did], stateFor(did), mapsOnDisk.live[did], time.Now()) {
-					slog.Warn("spot clean refused: needs fresh on-map pose while idle or paused", "device_id", did)
+				if cmd.commandName == vacuumSpot && !cmd.bindSpot(mapsOnDisk.cached[robotID], stateFor(robotID), mapsOnDisk.live[robotID], time.Now()) {
+					slog.Warn("spot clean refused: needs fresh on-map pose while idle or paused", "device_id", robotID)
 					continue
 				}
-				if cmd.word == vacuumCleanSegment && !cmd.bindRooms(mapsOnDisk.cached[did]) {
-					slog.Warn("room clean rejected: requested rooms not on local saved map", "device_id", did)
+				if cmd.commandName == vacuumCleanSegment && !cmd.bindRooms(mapsOnDisk.cached[robotID]) {
+					slog.Warn("room clean rejected: requested rooms not on local saved map", "device_id", robotID)
 					continue
 				}
-				startVacuumCommand(did, cmd)
+				startVacuumCommand(robotID, cmd)
 				continue
 			}
-			if did, level := volumeTarget(msg.Topic(), msg.Payload(), msg.Retained()); did != "" {
-				if robots[did].profile().speakerVolume {
-					if job := volumeJobs[did]; job != nil {
+			if robotID, level := volumeTarget(msg.Topic(), msg.Payload(), msg.Retained()); robotID != "" {
+				if robots[robotID].profile().speakerVolume {
+					if job := volumeJobs[robotID]; job != nil {
 						job.pending = level
 					} else {
-						startVolume(did, level)
+						startVolume(robotID, level)
 					}
 				}
 				continue
 			}
-			if did := findRobotTarget(msg.Topic(), msg.Payload(), msg.Retained()); did != "" {
-				if !robots[did].isVacuum() {
+			if robotID := findRobotTarget(msg.Topic(), msg.Payload(), msg.Retained()); robotID != "" {
+				if !robots[robotID].isVacuum() {
 					continue
 				}
-				if job, exists := findJobs[did]; exists {
+				if job, exists := findJobs[robotID]; exists {
 					if time.Since(job.started) < 3*time.Second {
 						continue
 					}
@@ -386,9 +360,9 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 					}
 				}
 				job := findJob{done: make(chan struct{}), started: time.Now()}
-				findJobs[did] = job
+				findJobs[robotID] = job
 				target := cfg
-				target.MOVADeviceID = did
+				target.RobotID = robotID
 				go runFindRobotPress(ctx, target, job.done)
 				continue
 			}
@@ -400,16 +374,16 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 				return err
 			}
 			robot := traffic.robot
-			startInitialRead(robot)
-			if robot.isVacuum() && traffic.topicKind == "status" {
+			startStartupRead(robot)
+			if robot.isVacuum() && traffic.channel == "status" {
 				mapsOnDisk.observeMapPush(traffic, time.Now())
 			}
 			for _, update := range updates {
 				mapsOnDisk.observeVacuumState(robot, update)
-				if job := volumeJobs[robot.did]; job != nil && update.topic == movaStateTopic(robot.did, "volume") {
+				if job := volumeJobs[robot.robotID]; job != nil && update.topic == robotStateTopic(robot.robotID, "volume") {
 					job.pushed = true
 				}
-				if pushed := initialReads[robot.did]; pushed != nil {
+				if pushed := startupReads[robot.robotID]; pushed != nil {
 					pushed[update.topic] = true
 				}
 				if err := publishTelemetry(robot, update); err != nil {
@@ -421,9 +395,9 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 	return context.Cause(ctx)
 }
 
-func handleMOVATraffic(ctx context.Context, client mqtt.Client, traffic movaTraffic, availability string, registry *deviceRegistry, cfg config) error {
+func handleMOVATraffic(ctx context.Context, client mqtt.Client, traffic robotMessage, availability string, registry *robotRegistry, cfg config) error {
 	robot := traffic.robot
-	previous := registry.robots[robot.did]
+	previous := registry.robots[robot.robotID]
 	if reply, ok := traffic.reply(time.Now()); ok {
 		if err := publish(ctx, client, reply); err != nil {
 			return err
@@ -438,18 +412,18 @@ func handleMOVATraffic(ctx context.Context, client mqtt.Client, traffic movaTraf
 		robot.firmware = previous.firmware
 	}
 	if err := registry.remember(robot); err != nil {
-		slog.Warn("could not persist robot registry", "device_id", robot.did, "error", err)
+		slog.Warn("could not persist robot registry", "device_id", robot.robotID, "error", err)
 	}
 	if previous.model == "" {
-		slog.Info("detected MOVA robot", "device_id", robot.did, "model", robot.model)
-		for _, config := range movaDiscovery(robot, availability, cfg.valetudoMap) {
+		slog.Info("detected MOVA robot", "device_id", robot.robotID, "model", robot.model)
+		for _, config := range homeAssistantDiscovery(robot, availability, cfg.valetudoMap) {
 			if err := publish(ctx, client, config); err != nil {
 				return err
 			}
 		}
 	}
 	if robot.firmware != "" && robot.firmware != previous.firmware {
-		if err := publish(ctx, client, publication{movaStateTopic(robot.did, "firmware"), robot.firmware, true}); err != nil {
+		if err := publish(ctx, client, publication{robotStateTopic(robot.robotID, "firmware"), robot.firmware, true}); err != nil {
 			return err
 		}
 	}
@@ -463,24 +437,24 @@ func runFindRobotPress(ctx context.Context, cfg config, done chan<- struct{}) {
 	defer cancel()
 	if _, err := findRobot(requestCtx, cfg); err != nil {
 		if ctx.Err() == nil {
-			slog.Warn("Find Robot request failed", "device_id", cfg.MOVADeviceID, "error", err)
+			slog.Warn("Find Robot request failed", "device_id", cfg.RobotID, "error", err)
 		}
 		return
 	}
-	slog.Info("Find Robot accepted", "device_id", cfg.MOVADeviceID)
+	slog.Info("Find Robot accepted", "device_id", cfg.RobotID)
 }
 
 func publish(ctx context.Context, client mqtt.Client, msg publication) error {
-	return waitMQTT(ctx, client.Publish(msg.topic, 1, msg.retained, msg.payload))
+	return broker.Wait(ctx, client.Publish(msg.topic, 1, msg.retained, msg.payload))
 }
 
 func subscribeMOVA(ctx context.Context, client mqtt.Client, inbox chan<- mqtt.Message, cancel context.CancelCauseFunc) error {
 	filters := map[string]byte{
 		"/pair/+/#": 2, "/status/+/#": 2, "/query/+/#": 2,
 		findRobotCommandTopic("+"): 0, volumeCommandTopic("+"): 0, vacuumCommandTopic("+"): 0,
-		movaTopicPrefix + "+" + cleaningModeSuffix: 0,
-		movaTopicPrefix + "+/settings/+/set":       0,
-		movaTopicPrefix + "+" + vacuumFanSuffix:    0, movaTopicPrefix + "+" + vacuumSegmentsSuffix: 0, movaTopicPrefix + "+" + vacuumCustomSuffix: 0,
+		robotTopicPrefix + "+" + cleaningModeSuffix: 0,
+		robotTopicPrefix + "+/settings/+/set":       0,
+		robotTopicPrefix + "+" + vacuumFanSuffix:    0, robotTopicPrefix + "+" + vacuumSegmentsSuffix: 0, robotTopicPrefix + "+" + vacuumCustomSuffix: 0,
 	}
 	subscription := client.SubscribeMultiple(filters, func(_ mqtt.Client, msg mqtt.Message) {
 		// Never publish or wait from Paho's dispatch callback.
@@ -494,7 +468,7 @@ func subscribeMOVA(ctx context.Context, client mqtt.Client, inbox chan<- mqtt.Me
 			cancel(errors.New("MOVA event backlog full"))
 		}
 	})
-	if err := waitMQTT(ctx, subscription); err != nil {
+	if err := broker.Wait(ctx, subscription); err != nil {
 		return err
 	}
 	sub, ok := subscription.(*mqtt.SubscribeToken)

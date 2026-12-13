@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"moha/internal/broker"
 )
 
 func testCA(t *testing.T) (string, tls.Certificate) {
@@ -75,12 +77,13 @@ func TestBrokerTLS(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := config{MQTTURL: strings.Replace(server.URL, "https://", "mqtts://", 1), MQTTCAPEM: tc.caPEM}
-			broker, err := cfg.broker()
+			connection, err := cfg.broker()
 			if err != nil {
 				t.Fatal(err)
 			}
-			broker.tlsConfig.ServerName = tc.hostname
-			client := &http.Client{Transport: &http.Transport{TLSClientConfig: broker.tlsConfig}, Timeout: 3 * time.Second}
+			tlsConfig := connection.ClientOptions("tls-test").TLSConfig
+			tlsConfig.ServerName = tc.hostname
+			client := &http.Client{Transport: &http.Transport{TLSClientConfig: tlsConfig}, Timeout: 3 * time.Second}
 			defer client.CloseIdleConnections()
 			resp, err := client.Get(server.URL)
 			if resp != nil {
@@ -108,9 +111,9 @@ func TestParseCAPEMRejectsNonCACertificates(t *testing.T) {
 		ca + key,
 		key + ca,
 		"-----BEGIN CERTIFICATE-----\nbad\n" + key + ca,
-		strings.Repeat("x", maxCAPEMBytes+1),
+		strings.Repeat("x", broker.MaxCAPEMBytes+1),
 	} {
-		if _, err := parseCAPEM(input); err == nil {
+		if _, err := broker.New("mqtts://broker", input); err == nil {
 			t.Fatal("accepted invalid CA upload")
 		}
 	}

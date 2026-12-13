@@ -9,34 +9,34 @@ import (
 func TestVacuumCommandAllowlist(t *testing.T) {
 	topic := vacuumCommandTopic("123")
 	for _, tc := range []struct {
-		word       string
-		siid, aiid uint16
+		commandName string
+		siid, aiid  uint16
 	}{
 		{"start", 2, 1}, {"pause", 2, 2}, {"stop", 4, 2}, {"return_to_base", 3, 1}, {"locate", 7, 1},
 	} {
-		did, word := vacuumCommandTarget(topic, []byte(tc.word), false)
-		req, ok := vacuumAction(did, word)
-		if !ok || req.DID != "123" || req.SIID != tc.siid || req.AIID != tc.aiid || len(req.In) != 0 {
-			t.Fatalf("unexpected %q action: %+v", tc.word, req)
+		robotID, commandName := vacuumCommandTarget(topic, []byte(tc.commandName), false)
+		req, ok := vacuumAction(robotID, commandName)
+		if !ok || req.RobotID != "123" || req.SIID != tc.siid || req.AIID != tc.aiid || len(req.In) != 0 {
+			t.Fatalf("unexpected %q action: %+v", tc.commandName, req)
 		}
-		if did, _ := vacuumCommandTarget(topic, []byte(tc.word), true); did != "" {
-			t.Fatalf("accepted retained %q", tc.word)
-		}
-	}
-	for _, word := range []string{"START", "start ", "resume", `{"action":"start"}`, "request-map", "fast_mapping"} {
-		if did, _ := vacuumCommandTarget(topic, []byte(word), false); did != "" {
-			t.Errorf("accepted %q", word)
+		if robotID, _ := vacuumCommandTarget(topic, []byte(tc.commandName), true); robotID != "" {
+			t.Fatalf("accepted retained %q", tc.commandName)
 		}
 	}
-	if did, _ := vacuumCommandTarget(vacuumCommandTopic("../x"), []byte("start"), false); did != "" {
-		t.Error("accepted invalid DID")
+	for _, commandName := range []string{"START", "start ", "resume", `{"action":"start"}`, "request-map", "fast_mapping"} {
+		if robotID, _ := vacuumCommandTarget(topic, []byte(commandName), false); robotID != "" {
+			t.Errorf("accepted %q", commandName)
+		}
+	}
+	if robotID, _ := vacuumCommandTarget(vacuumCommandTopic("../x"), []byte("start"), false); robotID != "" {
+		t.Error("accepted invalid robot ID")
 	}
 }
 
 func TestVacuumCommandDiscovery(t *testing.T) {
 	for _, model := range []string{v50Model, "mova.vacuum.other", "mova.mower.other"} {
 		found := false
-		for _, p := range movaDiscovery(movaRobot{did: "123", model: model, kind: movaModelKind(model)}, "status", false) {
+		for _, p := range homeAssistantDiscovery(robotIdentity{robotID: "123", model: model, kind: robotKindFromModel(model)}, "status", false) {
 			if p.topic != "homeassistant/vacuum/moha_mova_123/vacuum/config" {
 				continue
 			}

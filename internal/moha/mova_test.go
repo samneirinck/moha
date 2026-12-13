@@ -13,7 +13,7 @@ func TestMOVADiscoveryDeviceName(t *testing.T) {
 		{"mova.vacuum.r2582a", "mova.vacuum.r2582a"},
 		{"", "MOVA 123"},
 	} {
-		for _, msg := range movaDiscovery(movaRobot{did: "123", model: tc.model, kind: "vacuum"}, "availability", false) {
+		for _, msg := range homeAssistantDiscovery(robotIdentity{robotID: "123", model: tc.model, kind: "vacuum"}, "availability", false) {
 			var config struct {
 				Device struct {
 					Name        string   `json:"name"`
@@ -32,8 +32,8 @@ func TestMOVADiscoveryDeviceName(t *testing.T) {
 
 func TestFindRobotPress(t *testing.T) {
 	for _, tc := range []struct {
-		name, did, topic, payload string
-		retained, want            bool
+		name, robotID, topic, payload string
+		retained, want                bool
 	}{
 		{"live", "123", "moha/mova/123/find_robot/set", "PRESS", false, true},
 		{"retained", "123", "moha/mova/123/find_robot/set", "PRESS", true, false},
@@ -42,7 +42,7 @@ func TestFindRobotPress(t *testing.T) {
 		{"no device", "", "moha/mova//find_robot/set", "PRESS", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := findRobotTarget(tc.topic, []byte(tc.payload), tc.retained) == tc.did && tc.did != ""; got != tc.want {
+			if got := findRobotTarget(tc.topic, []byte(tc.payload), tc.retained) == tc.robotID && tc.robotID != ""; got != tc.want {
 				t.Fatalf("target matches = %v, want %v", got, tc.want)
 			}
 		})
@@ -54,9 +54,9 @@ func TestParseMOVATraffic(t *testing.T) {
 		pair  = "/pair/123/uid/mova.vacuum.r2582a/"
 		start = `{"id":0,"did":123,"data":{"method":"dev_start","params":{"ver":"4.3.9_4676"}}}`
 	)
-	boot, ok := parseMOVATraffic(pair, []byte(start), false)
+	boot, ok := parseRobotMessage(pair, []byte(start), false)
 	reply, hasReply := boot.reply(time.Unix(100, 0))
-	if !ok || boot.robot.did != "123" || !boot.robot.isVacuum() || boot.robot.firmware != "4.3.9_4676" || !hasReply || reply != (publication{"/result/123/", `{"id":0}`, false}) {
+	if !ok || boot.robot.robotID != "123" || !boot.robot.isVacuum() || boot.robot.firmware != "4.3.9_4676" || !hasReply || reply != (publication{"/result/123/", `{"id":0}`, false}) {
 		t.Fatalf("unexpected boot: %+v, accepted: %v", boot, ok)
 	}
 	for _, tc := range []struct {
@@ -67,7 +67,7 @@ func TestParseMOVATraffic(t *testing.T) {
 		{"mower query", "/query/456/uid/mova.mower.g2529b/eu/", `{"did":"456","data":{"method":"_sync.gen_tmp_presigned_url"}}`, "mower", false},
 		{"status with topic identity", "/status/123//mova.vacuum.r2582a/eu/", `{"data":{"method":"properties_changed"}}`, "vacuum", false},
 		{"missing request ID", pair, `{"did":123,"data":{"method":"dev_start"}}`, "", false},
-		{"missing device ID", pair, `{"id":0,"data":{"method":"dev_start"}}`, "", false},
+		{"missing robot ID", pair, `{"id":0,"data":{"method":"dev_start"}}`, "", false},
 		{"retained startup", pair, start, "", true},
 		{"ID mismatch", "/pair/1234/uid/mova.vacuum.r2582a/", start, "", false},
 		{"unrelated topic", "/recv/123/uid/mova.vacuum.r2582a/eu/", start, "", false},
@@ -75,7 +75,7 @@ func TestParseMOVATraffic(t *testing.T) {
 		{"malformed JSON", pair, `{`, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := parseMOVATraffic(tc.topic, []byte(tc.payload), tc.retained)
+			got, ok := parseRobotMessage(tc.topic, []byte(tc.payload), tc.retained)
 			if ok != (tc.kind != "") || got.robot.kind != tc.kind {
 				t.Fatalf("unexpected traffic: %+v, accepted: %v", got, ok)
 			}
@@ -90,14 +90,14 @@ func TestMOVAQueryTimeReply(t *testing.T) {
 		retained, want bool
 	}{
 		{"observed query", `{"id":1950,"did":1234567890,"data":{"id":1950,"method":"local.query_time"}}`, false, true},
-		{"nested ID and topic DID", `{"data":{"id":1950,"method":"local.query_time"}}`, false, true},
+		{"nested request ID and topic robot ID", `{"data":{"id":1950,"method":"local.query_time"}}`, false, true},
 		{"no ID", `{"did":1234567890,"data":{"method":"local.query_time"}}`, false, false},
-		{"mismatched DID", `{"id":1950,"did":123,"data":{"method":"local.query_time"}}`, false, false},
+		{"mismatched robot ID", `{"id":1950,"did":123,"data":{"method":"local.query_time"}}`, false, false},
 		{"retained query", `{"id":1950,"did":1234567890,"data":{"method":"local.query_time"}}`, true, false},
 		{"other query", `{"id":1950,"did":1234567890,"data":{"method":"_sync.gen_tmp_presigned_url"}}`, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			traffic, _ := parseMOVATraffic(topic, []byte(tc.payload), tc.retained)
+			traffic, _ := parseRobotMessage(topic, []byte(tc.payload), tc.retained)
 			got, ok := traffic.reply(time.Unix(1797024883, 900000000))
 			want := publication{"/result/1234567890/", `{"id":1950,"method":"local.time","params":1797024883}`, false}
 			if ok != tc.want || ok && got != want {
@@ -126,7 +126,7 @@ func TestMOVAStateUpdates(t *testing.T) {
 		{"unknown vacuum state", status, `{"data":{"method":"properties_changed","params":[{"siid":2,"piid":1,"value":999}]}}`, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			traffic, ok := parseMOVATraffic(tc.topic, []byte(tc.payload), false)
+			traffic, ok := parseRobotMessage(tc.topic, []byte(tc.payload), false)
 			if !ok {
 				t.Fatal("unexpected parse failure")
 			}

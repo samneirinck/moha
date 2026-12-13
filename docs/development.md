@@ -1,5 +1,25 @@
 # Development
 
+## Domain terms
+
+| Term | Meaning in Moha |
+| --- | --- |
+| Robot ID | The numeric robot identifier in MQTT topics and the protocol's `did` field. `MOVA_DEVICE_ID` selects a CLI target or seeds service discovery. |
+| Bridge ID | Moha's own MQTT client ID, set by `MOHA_DEVICE_ID` and used in `moha/<bridge-id>/availability`. It does not identify a robot. |
+| Robot registry | The robot identities Moha remembers for one broker, stored in the `*.devices.json` file. |
+| Robot profile | The verified capabilities for an exact robot model. |
+| Robot message | A message from the robot's `pair`, `query`, or `status` channel. |
+| Home Assistant discovery | MQTT configuration that describes a device and its entities. The robot is the physical device; a battery sensor or vacuum control is an entity. |
+| Property, state update, command | A **property** is a value addressed by `SIID.PIID` in the robot protocol. Moha turns property reads and changes into **state updates** for Home Assistant. A **command** requests a change and can translate into a property write or a protocol **action**. |
+
+## Package boundaries
+
+- `cmd/moha`: executable entry point and signal handling.
+- `internal/moha`: CLI, HTTP setup, robot profiles and commands, MQTT session orchestration, and Home Assistant publishing.
+- `internal/broker`: MQTT URL and TLS validation, client options, and operation timeouts. It knows nothing about robots.
+- `internal/robotmap`: saved and live map decoding, room names, pose projection, and PNG/Valetudo rendering. The service owns uploads, watches files, and publishes output over MQTT.
+- `internal/jsonvalue`: shared decoding for robot fields that can arrive as either numbers or strings.
+
 ## Add a robot or feature
 
 1. Register the exact model ID in [profiles.go](../internal/moha/profiles.go). Enable only verified capabilities.

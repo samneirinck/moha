@@ -9,7 +9,7 @@ import (
 )
 
 func TestV50AlternateWireTypes(t *testing.T) {
-	r := movaRobot{did: "123", model: v50Model}
+	r := robotIdentity{robotID: "123", model: v50Model}
 	for _, tc := range []struct {
 		k         propertyKey
 		raw, want string
@@ -34,7 +34,7 @@ func TestV50LabelDiscovery(t *testing.T) {
 		}
 	}
 	for _, model := range []string{v50Model, "mova.vacuum.other"} {
-		for _, pub := range movaDiscovery(movaRobot{did: "123", model: model, kind: "vacuum"}, "availability", false) {
+		for _, pub := range homeAssistantDiscovery(robotIdentity{robotID: "123", model: model, kind: "vacuum"}, "availability", false) {
 			var d struct {
 				Topic    string `json:"state_topic"`
 				Template string `json:"value_template"`
@@ -60,16 +60,16 @@ func TestV50LabelDiscovery(t *testing.T) {
 }
 
 func TestV50LocalTelemetry(t *testing.T) {
-	robot := movaRobot{did: "123", model: v50Model, kind: "vacuum"}
+	robot := robotIdentity{robotID: "123", model: v50Model, kind: "vacuum"}
 	items := `[{"siid":4,"piid":3,"value":1.5,"code":0},{"siid":11,"piid":1,"value":101,"code":0},{"siid":11,"piid":2,"value":95,"code":0},{"siid":27,"piid":3,"value":-1,"code":0},{"siid":12,"piid":1,"value":1704067200,"code":0},{"siid":4,"piid":2,"value":90,"code":-1}]`
-	want := []publication{{movaStateTopic("123", "cleaned_area"), "1.5", true}, {movaStateTopic("123", "filter_hours"), "95", true}, {movaStateTopic("123", "first_clean"), "2024-01-01T00:00:00Z", true}}
-	for _, r := range []movaRobot{robot, {did: "123", model: "mova.vacuum.other", kind: "vacuum"}} {
+	want := []publication{{robotStateTopic("123", "cleaned_area"), "1.5", true}, {robotStateTopic("123", "filter_hours"), "95", true}, {robotStateTopic("123", "first_clean"), "2024-01-01T00:00:00Z", true}}
+	for _, r := range []robotIdentity{robot, {robotID: "123", model: "mova.vacuum.other", kind: "vacuum"}} {
 		expected := want
 		if r.model != v50Model {
 			expected = nil
 		}
-		traffic := movaTraffic{robot: r, topicKind: "status", method: "properties_changed", params: json.RawMessage(items)}
-		for _, got := range [][]publication{initialVacuumUpdates(r, []byte(items)), traffic.stateUpdates(&unknownLog{logger: slog.New(slog.DiscardHandler)})} {
+		traffic := robotMessage{robot: r, channel: "status", method: "properties_changed", params: json.RawMessage(items)}
+		for _, got := range [][]publication{propertyReadStateUpdates(r, []byte(items)), traffic.stateUpdates(&unknownLog{logger: slog.New(slog.DiscardHandler)})} {
 			if !slices.Equal(got, expected) {
 				t.Fatalf("%s updates: %+v", r.model, got)
 			}

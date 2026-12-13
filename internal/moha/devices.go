@@ -10,26 +10,26 @@ import (
 	"strings"
 )
 
-// Keep discovered identities separate from broker credentials and web setup.
-// A registry belongs to one broker endpoint; do not address its old IDs on a new broker.
-type deviceRegistry struct {
+// robotRegistry remembers robot identities for one MQTT broker endpoint.
+// An ID learned on one broker must not be used to address a robot on another.
+type robotRegistry struct {
 	path, broker string
-	robots       map[string]movaRobot
+	robots       map[string]robotIdentity
 }
 
-type storedDevices struct {
-	Broker  string         `json:"broker"`
-	Devices []storedDevice `json:"devices"`
+type storedRobotRegistry struct {
+	Broker string        `json:"broker"`
+	Robots []storedRobot `json:"devices"`
 }
 
-type storedDevice struct {
-	DID      string `json:"did"`
+type storedRobot struct {
+	RobotID  string `json:"did"`
 	Model    string `json:"model"`
 	Firmware string `json:"firmware,omitempty"`
 }
 
-func loadDevices(path, brokerEndpoint string) (*deviceRegistry, error) {
-	registry := &deviceRegistry{path: path, broker: brokerEndpoint, robots: make(map[string]movaRobot)}
+func loadRobotRegistry(path, brokerEndpoint string) (*robotRegistry, error) {
+	registry := &robotRegistry{path: path, broker: brokerEndpoint, robots: make(map[string]robotIdentity)}
 	payload, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return registry, nil
@@ -37,37 +37,37 @@ func loadDevices(path, brokerEndpoint string) (*deviceRegistry, error) {
 	if err != nil {
 		return registry, err
 	}
-	var saved storedDevices
+	var saved storedRobotRegistry
 	if err := json.Unmarshal(payload, &saved); err != nil {
-		return registry, fmt.Errorf("invalid device registry: %w", err)
+		return registry, fmt.Errorf("invalid robot registry: %w", err)
 	}
 	if saved.Broker != brokerEndpoint {
 		return registry, nil
 	}
-	for _, device := range saved.Devices {
-		kind := movaModelKind(device.Model)
-		if !movaDIDPattern.MatchString(device.DID) || kind == "" {
+	for _, robot := range saved.Robots {
+		kind := robotKindFromModel(robot.Model)
+		if !robotIDPattern.MatchString(robot.RobotID) || kind == "" {
 			continue
 		}
 		firmware := ""
-		if len(device.Firmware) <= 128 {
-			firmware = strings.TrimSpace(device.Firmware)
+		if len(robot.Firmware) <= 128 {
+			firmware = strings.TrimSpace(robot.Firmware)
 		}
-		registry.robots[device.DID] = movaRobot{did: device.DID, model: device.Model, kind: kind, firmware: firmware}
+		registry.robots[robot.RobotID] = robotIdentity{robotID: robot.RobotID, model: robot.Model, kind: kind, firmware: firmware}
 	}
 	return registry, nil
 }
 
-func (r *deviceRegistry) remember(robot movaRobot) error {
-	if r.robots[robot.did] == robot {
+func (r *robotRegistry) remember(robot robotIdentity) error {
+	if r.robots[robot.robotID] == robot {
 		return nil
 	}
-	r.robots[robot.did] = robot
-	saved := storedDevices{Broker: r.broker}
-	for _, did := range slices.Sorted(maps.Keys(r.robots)) {
-		robot := r.robots[did]
+	r.robots[robot.robotID] = robot
+	saved := storedRobotRegistry{Broker: r.broker}
+	for _, robotID := range slices.Sorted(maps.Keys(r.robots)) {
+		robot := r.robots[robotID]
 		if robot.model != "" {
-			saved.Devices = append(saved.Devices, storedDevice{DID: did, Model: robot.model, Firmware: robot.firmware})
+			saved.Robots = append(saved.Robots, storedRobot{RobotID: robotID, Model: robot.model, Firmware: robot.firmware})
 		}
 	}
 	return saveJSON(r.path, saved)

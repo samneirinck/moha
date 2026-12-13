@@ -7,14 +7,24 @@ import (
 	"fmt"
 )
 
+// propertyKey identifies a property by its service ID and property ID (SIID.PIID).
 type propertyKey struct {
 	SIID uint16 `json:"siid"`
 	PIID uint16 `json:"piid"`
 }
 
 type propertyRequest struct {
-	DID string `json:"did"`
+	RobotID string `json:"did"`
 	propertyKey
+}
+
+// robotPropertyValue is an entry in a property read reply or a properties_changed message.
+// A change message may omit the result code; a read reply must report success explicitly.
+type robotPropertyValue struct {
+	propertyKey
+	RobotID json.Number     `json:"did"`
+	Code    *int            `json:"code"`
+	Value   json.RawMessage `json:"value"`
 }
 
 func readMOVAProperties(ctx context.Context, cfg config, keys []propertyKey) (json.RawMessage, error) {
@@ -23,7 +33,7 @@ func readMOVAProperties(ctx context.Context, cfg config, keys []propertyKey) (js
 	}
 	params := make([]propertyRequest, len(keys))
 	for i, key := range keys {
-		params[i] = propertyRequest{cfg.MOVADeviceID, key}
+		params[i] = propertyRequest{cfg.RobotID, key}
 	}
 	result, err := callMOVA(ctx, cfg, "get_properties", params)
 	if err != nil {
@@ -32,11 +42,11 @@ func readMOVAProperties(ctx context.Context, cfg config, keys []propertyKey) (js
 	return result, checkPropertyResults(result, len(keys))
 }
 
-func (robot movaRobot) writeVacuumProperty(ctx context.Context, cfg config, key propertyKey, value any, entity string) (publication, error) {
+func (robot robotIdentity) writeVacuumProperty(ctx context.Context, cfg config, key propertyKey, value any, entity string) (publication, error) {
 	params := []struct {
 		propertyRequest
 		Value any `json:"value"`
-	}{{propertyRequest{cfg.MOVADeviceID, key}, value}}
+	}{{propertyRequest{cfg.RobotID, key}, value}}
 	result, err := callMOVA(ctx, cfg, "set_properties", params)
 	if err != nil {
 		return publication{}, err
@@ -49,8 +59,8 @@ func (robot movaRobot) writeVacuumProperty(ctx context.Context, cfg config, key 
 	if err != nil {
 		return publication{}, err
 	}
-	updates := initialVacuumUpdates(robot, raw)
-	if len(updates) != 1 || updates[0].topic != movaStateTopic(cfg.MOVADeviceID, entity) {
+	updates := propertyReadStateUpdates(robot, raw)
+	if len(updates) != 1 || updates[0].topic != robotStateTopic(cfg.RobotID, entity) {
 		return publication{}, errors.New("robot did not confirm the requested property")
 	}
 	return updates[0], nil

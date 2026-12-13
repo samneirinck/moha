@@ -1,6 +1,6 @@
 # V50 maps
 
-Place the saved map list at `uploads/<DID>/9` beside the configuration file. Keep a backup. Room cleaning checks the file against the robot's current map, even when display is disabled.
+Place the saved map list at `uploads/<ROBOT_ID>/9` beside the configuration file, using the robot's numeric ID. Keep a backup. Room cleaning checks the file against the robot's current map, even when display is disabled.
 
 ## Get maps from the robot
 

@@ -13,6 +13,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"moha/internal/jsonvalue"
+	"moha/internal/robotmap"
 )
 
 var vacuumFanSpeeds = []string{"quiet", "standard", "strong", "turbo"}
@@ -29,39 +32,39 @@ const (
 )
 
 // Select the command allowlist from the registered robot, never the payload.
-func (registry *deviceRegistry) vacuumTarget(topic string, payload []byte, retained bool) (string, nativeVacuumCommand) {
-	rest, ok := strings.CutPrefix(topic, movaTopicPrefix)
+func (registry *robotRegistry) vacuumTarget(topic string, payload []byte, retained bool) (string, vacuumCommand) {
+	rest, ok := strings.CutPrefix(topic, robotTopicPrefix)
 	if !ok {
-		return "", nativeVacuumCommand{}
+		return "", vacuumCommand{}
 	}
-	did, _, _ := strings.Cut(rest, "/")
-	robot, known := registry.robots[did]
+	robotID, _, _ := strings.Cut(rest, "/")
+	robot, known := registry.robots[robotID]
 	if !known || !robot.isVacuum() {
-		return "", nativeVacuumCommand{}
+		return "", vacuumCommand{}
 	}
-	return robot.profile().nativeVacuumTarget(topic, payload, retained)
+	return robot.profile().parseVacuumControlCommand(topic, payload, retained)
 }
 
-func (profile robotProfile) nativeVacuumTarget(topic string, payload []byte, retained bool) (string, nativeVacuumCommand) {
+func (profile robotProfile) parseVacuumControlCommand(topic string, payload []byte, retained bool) (string, vacuumCommand) {
 	if retained || len(payload) > 2048 {
-		return "", nativeVacuumCommand{}
+		return "", vacuumCommand{}
 	}
-	if did, word := vacuumCommandTarget(topic, payload, retained); did != "" && profile.nativeControls && (word != vacuumSpot || profile.maps) {
-		return did, nativeVacuumCommand{word: word}
+	if robotID, commandName := vacuumCommandTarget(topic, payload, retained); robotID != "" && profile.vacuumEntityControls && (commandName != vacuumSpot || profile.maps) {
+		return robotID, vacuumCommand{commandName: commandName}
 	}
-	if did, cmd := profile.appSettingTarget(topic, payload, retained); did != "" {
-		return did, cmd
+	if robotID, cmd := profile.appSettingTarget(topic, payload, retained); robotID != "" {
+		return robotID, cmd
 	}
-	if did, bits := cleaningModeTarget(topic, payload, retained); profile.packedCleaningMode && did != "" {
-		return did, nativeVacuumCommand{word: vacuumCleaningMode, level: bits}
+	if robotID, bits := cleaningModeTarget(topic, payload, retained); profile.packedCleaningMode && robotID != "" {
+		return robotID, vacuumCommand{commandName: vacuumCleaningMode, level: bits}
 	}
-	if !profile.nativeControls {
-		return "", nativeVacuumCommand{}
+	if !profile.vacuumEntityControls {
+		return "", vacuumCommand{}
 	}
 	for _, suffix := range []string{vacuumFanSuffix, vacuumSegmentsSuffix, vacuumCustomSuffix} {
-		rest, prefix := strings.CutPrefix(topic, movaTopicPrefix)
-		did, ok := strings.CutSuffix(rest, suffix)
-		if !prefix || !ok || !movaDIDPattern.MatchString(did) {
+		rest, prefix := strings.CutPrefix(topic, robotTopicPrefix)
+		robotID, ok := strings.CutSuffix(rest, suffix)
+		if !prefix || !ok || !robotIDPattern.MatchString(robotID) {
 			continue
 		}
 		if suffix != vacuumFanSuffix && !profile.maps {
@@ -71,16 +74,16 @@ func (profile robotProfile) nativeVacuumTarget(topic string, payload []byte, ret
 		case vacuumFanSuffix:
 			for level, name := range vacuumFanSpeeds {
 				if string(payload) == name {
-					return did, nativeVacuumCommand{word: vacuumFan, level: level}
+					return robotID, vacuumCommand{commandName: vacuumFan, level: level}
 				}
 			}
 		case vacuumSegmentsSuffix:
 			if ids := parseRoomIDs(payload); ids != nil {
-				return did, nativeVacuumCommand{word: vacuumCleanSegment, rooms: ids, repeats: 1}
+				return robotID, vacuumCommand{commandName: vacuumCleanSegment, rooms: ids, repeats: 1}
 			}
 		case vacuumCustomSuffix:
 			if string(payload) == vacuumRequestMap {
-				return did, nativeVacuumCommand{word: vacuumRequestMap}
+				return robotID, vacuumCommand{commandName: vacuumRequestMap}
 			}
 			var req struct {
 				Command  string          `json:"command"`
@@ -91,7 +94,7 @@ func (profile robotProfile) nativeVacuumTarget(topic string, payload []byte, ret
 				break
 			}
 			if req.Command == vacuumRequestMap && req.Segments == nil && req.Repeats == nil {
-				return did, nativeVacuumCommand{word: vacuumRequestMap}
+				return robotID, vacuumCommand{commandName: vacuumRequestMap}
 			}
 			if req.Command == vacuumCleanSegment {
 				repeats := 1
@@ -99,13 +102,13 @@ func (profile robotProfile) nativeVacuumTarget(topic string, payload []byte, ret
 					repeats = *req.Repeats
 				}
 				if ids := parseRoomIDs(req.Segments); ids != nil && repeats >= 1 && repeats <= 3 {
-					return did, nativeVacuumCommand{word: vacuumCleanSegment, rooms: ids, repeats: repeats}
+					return robotID, vacuumCommand{commandName: vacuumCleanSegment, rooms: ids, repeats: repeats}
 				}
 			}
 		}
 		break
 	}
-	return "", nativeVacuumCommand{}
+	return "", vacuumCommand{}
 }
 
 func strictJSON(raw []byte, v any) bool {
@@ -122,7 +125,7 @@ func parseRoomIDs(raw []byte) []int {
 	ids := make([]int, 0, len(fields))
 	var seen [64]bool
 	for _, f := range fields {
-		id, ok := mapInteger(f)
+		id, ok := jsonvalue.Int(f)
 		if !ok || id < 1 || id > 63 || seen[id] {
 			return nil
 		}
@@ -132,17 +135,17 @@ func parseRoomIDs(raw []byte) []int {
 	return ids
 }
 
-type nativeVacuumCommand struct {
-	word    string
-	level   int
-	setting int
-	rooms   []int
-	repeats int
-	mapMD5  string
-	pose    mapPose
+type vacuumCommand struct {
+	commandName string
+	level       int
+	setting     int
+	rooms       []int
+	repeats     int
+	mapMD5      string
+	pose        robotmap.Pose
 }
 
-func (cmd *nativeVacuumCommand) bindRooms(saved cachedSavedMap) bool {
+func (cmd *vacuumCommand) bindRooms(saved cachedSavedMap) bool {
 	if saved.md5 == "" {
 		return false
 	}
@@ -155,36 +158,17 @@ func (cmd *nativeVacuumCommand) bindRooms(saved cachedSavedMap) bool {
 	return true
 }
 
-func roomNamesForFrame(f savedMapFrame) map[string]string {
-	out := make(map[string]string)
-	var seen [256]bool
-	for _, pixel := range f.pixels {
-		id := mapCell(pixel, f.layout)
-		if id == 0 || id >= mapFloor || seen[id] {
-			continue
-		}
-		seen[id] = true
-		key := strconv.Itoa(int(id))
-		name := f.roomNames[int(id)]
-		if name == "" {
-			name = "Room " + key
-		}
-		out[key] = name
-	}
-	return out
-}
-
 func savedMapMD5(raw []byte) string {
 	sum := md5.Sum(raw) // Compare the robot's map version, not an authentication check.
 	return hex.EncodeToString(sum[:])
 }
 
-func (cmd *nativeVacuumCommand) bindSpot(saved cachedSavedMap, state *nativeVacuumState, live *liveMapState, now time.Time) bool {
+func (cmd *vacuumCommand) bindSpot(saved cachedSavedMap, state *vacuumEntityState, live *liveMapState, now time.Time) bool {
 	if saved.md5 == "" || state.State == nil || (*state.State != "idle" && *state.State != "paused") ||
 		live == nil || now.Sub(live.poseAt) > 8*time.Second {
 		return false
 	}
-	if _, ok := projectMapPose(saved.frame, saved.angle, live.pose); !ok {
+	if !saved.frame.ContainsPose(live.pose) {
 		return false
 	}
 	cmd.mapMD5, cmd.pose = saved.md5, live.pose
@@ -193,15 +177,15 @@ func (cmd *nativeVacuumCommand) bindSpot(saved cachedSavedMap, state *nativeVacu
 
 // Check the robot's active map reference before an action that names room IDs or coordinates.
 // A locally cached floor plan may outlive a map switch or edit on the robot.
-func localizedCleanRequest(did string, cmd nativeVacuumCommand, raw json.RawMessage) (actionRequest, error) {
-	var fields []liveMapField
+func localizedCleanRequest(robotID string, cmd vacuumCommand, raw json.RawMessage) (actionRequest, error) {
+	var fields []robotPropertyValue
 	if json.Unmarshal(raw, &fields) != nil {
 		return actionRequest{}, errors.New("active map metadata not available")
 	}
 	var activeMD5 string
 	suction, water := 1, 2
 	for _, field := range fields {
-		if field.Code == nil || *field.Code != 0 || field.DID != "" && string(field.DID) != did {
+		if field.Code == nil || *field.Code != 0 || field.RobotID != "" && string(field.RobotID) != robotID {
 			continue
 		}
 		switch field.propertyKey {
@@ -213,11 +197,11 @@ func localizedCleanRequest(did string, cmd nativeVacuumCommand, raw json.RawMess
 				activeMD5 = hash
 			}
 		case propertyKey{4, 4}:
-			if val, ok := mapInteger(field.Value); ok && val >= 0 && val < len(vacuumFanSpeeds) {
+			if val, ok := jsonvalue.Int(field.Value); ok && val >= 0 && val < len(vacuumFanSpeeds) {
 				suction = val
 			}
 		case propertyKey{28, 1}:
-			if val, ok := mapInteger(field.Value); ok && val >= 0 {
+			if val, ok := jsonvalue.Int(field.Value); ok && val >= 0 {
 				switch {
 				case val < 6:
 					water = 1
@@ -233,12 +217,12 @@ func localizedCleanRequest(did string, cmd nativeVacuumCommand, raw json.RawMess
 	if !strings.EqualFold(activeMD5, cmd.mapMD5) {
 		return actionRequest{}, fmt.Errorf("local /9 checksum %s differs from robot 6.8 checksum %s; refresh the local copy before cleaning", cmd.mapMD5, activeMD5)
 	}
-	if cmd.word == vacuumSpot {
-		data, err := json.Marshal(map[string][][5]int{"points": {{cmd.pose.x, cmd.pose.y, 1, suction, water}}})
+	if cmd.commandName == vacuumSpot {
+		data, err := json.Marshal(map[string][][5]int{"points": {{cmd.pose.X, cmd.pose.Y, 1, suction, water}}})
 		if err != nil {
 			return actionRequest{}, err
 		}
-		return actionRequest{DID: did, SIID: 4, AIID: 1, In: []actionInput{{PIID: 1, Value: 20}, {PIID: 10, Value: string(data)}}}, nil
+		return actionRequest{RobotID: robotID, SIID: 4, AIID: 1, In: []actionInput{{PIID: 1, Value: 20}, {PIID: 10, Value: string(data)}}}, nil
 	}
 	selects := make([][5]int, 0, len(cmd.rooms))
 	for _, id := range cmd.rooms {
@@ -248,7 +232,7 @@ func localizedCleanRequest(did string, cmd nativeVacuumCommand, raw json.RawMess
 	if err != nil {
 		return actionRequest{}, err
 	}
-	return actionRequest{DID: did, SIID: 4, AIID: 1, In: []actionInput{{PIID: 1, Value: 18}, {PIID: 10, Value: string(data)}}}, nil
+	return actionRequest{RobotID: robotID, SIID: 4, AIID: 1, In: []actionInput{{PIID: 1, Value: 18}, {PIID: 10, Value: string(data)}}}, nil
 }
 
 func mapReferenceMD5(raw json.RawMessage) string {
@@ -268,8 +252,8 @@ func mapReferenceMD5(raw json.RawMessage) string {
 	return strings.ToLower(ref.MD5)
 }
 
-func (robot movaRobot) sendNativeVacuumCommand(ctx context.Context, cfg config, cmd nativeVacuumCommand) (publication, json.RawMessage, error) {
-	switch cmd.word {
+func (robot robotIdentity) applyVacuumCommand(ctx context.Context, cfg config, cmd vacuumCommand) (publication, json.RawMessage, error) {
+	switch cmd.commandName {
 	case vacuumFan:
 		update, err := robot.writeVacuumProperty(ctx, cfg, propertyKey{4, 4}, int64(cmd.level), "suction_code")
 		return update, nil, err
@@ -290,7 +274,7 @@ func (robot movaRobot) sendNativeVacuumCommand(ctx context.Context, cfg config, 
 		if raw == nil {
 			return publication{}, nil, err
 		}
-		req, err := localizedCleanRequest(cfg.MOVADeviceID, cmd, raw)
+		req, err := localizedCleanRequest(cfg.RobotID, cmd, raw)
 		if err != nil {
 			return publication{}, nil, err
 		}
@@ -300,19 +284,19 @@ func (robot movaRobot) sendNativeVacuumCommand(ctx context.Context, cfg config, 
 		}
 		return publication{}, nil, err
 	default:
-		return publication{}, nil, sendVacuumCommand(ctx, cfg, cmd.word)
+		return publication{}, nil, sendVacuumCommand(ctx, cfg, cmd.commandName)
 	}
 }
 
-type nativeVacuumState struct {
+type vacuumEntityState struct {
 	State    *string           `json:"state"`
 	FanSpeed string            `json:"fan_speed,omitempty"`
 	Segments map[string]string `json:"segments"`
 }
 
-func (s *nativeVacuumState) observe(did string, p publication) bool {
+func (s *vacuumEntityState) observe(robotID string, p publication) bool {
 	switch p.topic {
-	case movaStateTopic(did, "vacuum"):
+	case robotStateTopic(robotID, "vacuum"):
 		var state struct {
 			State *string `json:"state"`
 		}
@@ -320,7 +304,7 @@ func (s *nativeVacuumState) observe(did string, p publication) bool {
 			return false
 		}
 		s.State = state.State
-	case movaStateTopic(did, "suction_code"):
+	case robotStateTopic(robotID, "suction_code"):
 		level, err := strconv.Atoi(p.payload)
 		if err != nil || level < 0 || level >= len(vacuumFanSpeeds) {
 			return false
@@ -332,7 +316,7 @@ func (s *nativeVacuumState) observe(did string, p publication) bool {
 	return true
 }
 
-func (s *nativeVacuumState) setRooms(rooms map[string]string) bool {
+func (s *vacuumEntityState) setRooms(rooms map[string]string) bool {
 	if maps.Equal(s.Segments, rooms) {
 		return false
 	}
@@ -340,7 +324,7 @@ func (s *nativeVacuumState) setRooms(rooms map[string]string) bool {
 	return true
 }
 
-func (s *nativeVacuumState) publication(did string) publication {
+func (s *vacuumEntityState) publication(robotID string) publication {
 	if s.Segments == nil {
 		s.Segments = make(map[string]string)
 	}
@@ -348,5 +332,5 @@ func (s *nativeVacuumState) publication(did string) publication {
 	if err != nil {
 		panic(err)
 	}
-	return publication{movaStateTopic(did, "vacuum"), string(raw), true}
+	return publication{robotStateTopic(robotID, "vacuum"), string(raw), true}
 }

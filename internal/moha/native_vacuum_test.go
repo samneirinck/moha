@@ -6,13 +6,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"moha/internal/robotmap"
 )
 
 func TestNativeVacuumTargets(t *testing.T) {
 	for _, tc := range []struct {
-		suffix, payload, word string
-		rooms                 []int
-		number                int
+		suffix, payload, commandName string
+		rooms                        []int
+		number                       int
 	}{
 		{vacuumFanSuffix, "turbo", vacuumFan, nil, 3},
 		{vacuumFanSuffix, "4", "", nil, 0},
@@ -28,12 +30,12 @@ func TestNativeVacuumTargets(t *testing.T) {
 		{vacuumCustomSuffix, `request_map`, vacuumRequestMap, nil, 0},
 		{vacuumCustomSuffix, `delete_map`, "", nil, 0},
 	} {
-		topic := movaTopicPrefix + "123" + tc.suffix
-		did, cmd := robotProfiles[v50Model].nativeVacuumTarget(topic, []byte(tc.payload), false)
-		if cmd.word != tc.word || (did != "") != (tc.word != "") || !slices.Equal(cmd.rooms, tc.rooms) || (cmd.level+cmd.repeats) != tc.number {
-			t.Errorf("%q: got %q %+v", tc.payload, did, cmd)
+		topic := robotTopicPrefix + "123" + tc.suffix
+		robotID, cmd := robotProfiles[v50Model].parseVacuumControlCommand(topic, []byte(tc.payload), false)
+		if cmd.commandName != tc.commandName || (robotID != "") != (tc.commandName != "") || !slices.Equal(cmd.rooms, tc.rooms) || (cmd.level+cmd.repeats) != tc.number {
+			t.Errorf("%q: got %q %+v", tc.payload, robotID, cmd)
 		}
-		if did, _ := robotProfiles[v50Model].nativeVacuumTarget(topic, []byte(tc.payload), true); did != "" {
+		if robotID, _ := robotProfiles[v50Model].parseVacuumControlCommand(topic, []byte(tc.payload), true); robotID != "" {
 			t.Errorf("accepted retained %q", tc.payload)
 		}
 	}
@@ -42,7 +44,7 @@ func TestNativeVacuumTargets(t *testing.T) {
 func TestLocalizedCleanUsesMatchingMapAndRobotSettings(t *testing.T) {
 	hash := strings.Repeat("a", 32)
 	raw := json.RawMessage(`[{"siid":6,"piid":8,"did":"123","code":0,"value":"{\"md5\":\"` + hash + `\"}"},{"siid":4,"piid":4,"value":3,"code":0},{"siid":28,"piid":1,"value":27,"code":0}]`)
-	cmd := nativeVacuumCommand{word: vacuumCleanSegment, rooms: []int{1, 4}, repeats: 2}
+	cmd := vacuumCommand{commandName: vacuumCleanSegment, rooms: []int{1, 4}, repeats: 2}
 	cached := cachedSavedMap{md5: hash, rooms: map[string]string{"1": "Kitchen", "4": "Hall"}}
 	if !cmd.bindRooms(cached) {
 		t.Fatal("known rooms rejected")
@@ -64,11 +66,15 @@ func TestLocalizedCleanUsesMatchingMapAndRobotSettings(t *testing.T) {
 	}
 
 	now := time.Now()
-	cached.frame = savedMapFrame{id: 9, width: 12, height: 8, gridMM: 50, left: -600, top: -400}
+	blob := frameFixture(t, 9, 12, 8, make([]byte, 12*8), `{"origin":[-600,-400]}`)
+	cached.frame, cached.angle, err = robotmap.DecodeActiveSavedMap([]byte(`{"mapstr":[{"map":"` + blob + `"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
 	idle := "idle"
-	state := nativeVacuumState{State: &idle}
-	live := liveMapState{pose: mapPose{mapID: 9, x: -450, y: -300, heading: 10, valid: true}, poseAt: now}
-	spot := nativeVacuumCommand{word: vacuumSpot}
+	state := vacuumEntityState{State: &idle}
+	live := liveMapState{pose: robotmap.Pose{MapID: 9, X: -450, Y: -300, Heading: 10, Valid: true}, poseAt: now}
+	spot := vacuumCommand{commandName: vacuumSpot}
 	if !spot.bindSpot(cached, &state, &live, now) {
 		t.Fatal("fresh on-map pose rejected")
 	}
@@ -96,17 +102,17 @@ func TestMapReferenceChecksum(t *testing.T) {
 }
 
 func TestNativeVacuumStateMergesPartialUpdates(t *testing.T) {
-	const did = "123"
-	var s nativeVacuumState
-	if !s.setRooms(map[string]string{"1": "Room 1"}) || s.publication(did).payload != `{"state":null,"segments":{"1":"Room 1"}}` {
+	const robotID = "123"
+	var s vacuumEntityState
+	if !s.setRooms(map[string]string{"1": "Room 1"}) || s.publication(robotID).payload != `{"state":null,"segments":{"1":"Room 1"}}` {
 		t.Fatal("room metadata should not invent a state")
 	}
-	s.observe(did, publication{movaStateTopic(did, "suction_code"), "2", true})
-	s.observe(did, publication{movaStateTopic(did, "vacuum"), `{"state":"cleaning"}`, true})
-	if got := s.publication(did).payload; got != `{"state":"cleaning","fan_speed":"strong","segments":{"1":"Room 1"}}` {
+	s.observe(robotID, publication{robotStateTopic(robotID, "suction_code"), "2", true})
+	s.observe(robotID, publication{robotStateTopic(robotID, "vacuum"), `{"state":"cleaning"}`, true})
+	if got := s.publication(robotID).payload; got != `{"state":"cleaning","fan_speed":"strong","segments":{"1":"Room 1"}}` {
 		t.Fatal(got)
 	}
-	if !s.setRooms(nil) || s.publication(did).payload != `{"state":"cleaning","fan_speed":"strong","segments":{}}` {
+	if !s.setRooms(nil) || s.publication(robotID).payload != `{"state":"cleaning","fan_speed":"strong","segments":{}}` {
 		t.Fatal("stale rooms were not cleared")
 	}
 }

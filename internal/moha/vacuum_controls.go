@@ -14,26 +14,28 @@ const (
 	vacuumCommandSuffix = "/vacuum/set"
 )
 
-func vacuumCommandTopic(did string) string { return movaTopicPrefix + did + vacuumCommandSuffix }
+func vacuumCommandTopic(robotID string) string {
+	return robotTopicPrefix + robotID + vacuumCommandSuffix
+}
 
 func vacuumCommandTarget(topic string, payload []byte, retained bool) (string, string) {
-	rest, ok := strings.CutPrefix(topic, movaTopicPrefix)
-	did, hasSuffix := strings.CutSuffix(rest, vacuumCommandSuffix)
-	if retained || !ok || !hasSuffix || !movaDIDPattern.MatchString(did) || len(payload) > len(vacuumDock) {
+	rest, ok := strings.CutPrefix(topic, robotTopicPrefix)
+	robotID, hasSuffix := strings.CutSuffix(rest, vacuumCommandSuffix)
+	if retained || !ok || !hasSuffix || !robotIDPattern.MatchString(robotID) || len(payload) > len(vacuumDock) {
 		return "", ""
 	}
-	switch word := string(payload); word {
+	switch commandName := string(payload); commandName {
 	case vacuumStart, vacuumPause, vacuumStop, vacuumDock, vacuumLocate, vacuumSpot:
-		return did, word
+		return robotID, commandName
 	default:
 		return "", ""
 	}
 }
 
 // Fixed V50 commands. Never accept arbitrary action IDs, inputs or map edits.
-func vacuumAction(did, word string) (actionRequest, bool) {
-	req := actionRequest{DID: did}
-	switch word {
+func vacuumAction(robotID, commandName string) (actionRequest, bool) {
+	req := actionRequest{RobotID: robotID}
+	switch commandName {
 	case vacuumStart:
 		req.SIID, req.AIID = 2, 1
 	case vacuumPause:
@@ -50,8 +52,8 @@ func vacuumAction(did, word string) (actionRequest, bool) {
 	return req, true
 }
 
-func sendVacuumCommand(ctx context.Context, cfg config, word string) error {
-	req, ok := vacuumAction(cfg.MOVADeviceID, word)
+func sendVacuumCommand(ctx context.Context, cfg config, commandName string) error {
+	req, ok := vacuumAction(cfg.RobotID, commandName)
 	if !ok {
 		return errors.New("unsupported vacuum command")
 	}
@@ -64,9 +66,9 @@ func sendVacuumCommand(ctx context.Context, cfg config, word string) error {
 
 // One in-flight command per robot. Don't queue movement starts.
 // A pending stop takes precedence over dock, which takes precedence over pause.
-func queueVacuumCommand(pending, word string) string {
-	if word == vacuumStop || (word == vacuumDock && (pending == "" || pending == vacuumPause)) || (word == vacuumPause && pending == "") {
-		return word
+func queueVacuumCommand(pending, commandName string) string {
+	if commandName == vacuumStop || (commandName == vacuumDock && (pending == "" || pending == vacuumPause)) || (commandName == vacuumPause && pending == "") {
+		return commandName
 	}
 	return pending
 }

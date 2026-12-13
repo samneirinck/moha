@@ -1,7 +1,6 @@
 package moha
 
 import (
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 const (
@@ -25,7 +26,7 @@ const (
 )
 
 type uploadGrant struct {
-	did     string
+	robotID string
 	index   int
 	expires time.Time
 	busy    bool
@@ -53,14 +54,6 @@ func newUploadService(baseURL, dir string) (*uploadService, error) {
 	return &uploadService{strings.TrimSuffix(u.String(), "/"), dir, time.Now, sync.Mutex{}, make(map[string]*uploadGrant), make(chan struct{}, 8)}, nil
 }
 
-func uploadUUID() string {
-	var b [16]byte
-	rand.Read(b[:])
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
-}
-
 type uploadEntry struct {
 	URL      string `json:"url"`
 	Method   string `json:"method"`
@@ -71,8 +64,8 @@ type uploadEntry struct {
 	Index    int    `json:"index"`
 }
 
-func (s *uploadService) reply(traffic movaTraffic) (publication, bool) {
-	if s == nil || traffic.topicKind != "query" || traffic.method != tmpUploadMethod || !traffic.robot.profile().maps || traffic.requestID == nil || !movaDIDPattern.MatchString(traffic.robot.did) {
+func (s *uploadService) reply(traffic robotMessage) (publication, bool) {
+	if s == nil || traffic.channel != "query" || traffic.method != tmpUploadMethod || !traffic.robot.profile().maps || traffic.requestID == nil || !robotIDPattern.MatchString(traffic.robot.robotID) {
 		return publication{}, false
 	}
 	var req struct {
@@ -87,7 +80,7 @@ func (s *uploadService) reply(traffic movaTraffic) (publication, bool) {
 		}
 	}
 	// Keep request order and use the reference's empty-UID object name.
-	did := traffic.robot.did
+	robotID := traffic.robot.robotID
 	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -101,10 +94,10 @@ func (s *uploadService) reply(traffic movaTraffic) (publication, bool) {
 	}
 	entries := make([]uploadEntry, 0, len(req.Indexes))
 	for _, i := range req.Indexes {
-		token := uploadUUID()
+		token := uuid.NewString()
 		expires := now.Add(uploadTTL)
-		s.grants[token] = &uploadGrant{did: did, index: *i, expires: expires}
-		entries = append(entries, uploadEntry{s.baseURL + "/uploads/" + token, http.MethodPut, true, "ali_dreame//" + did + "/" + strconv.Itoa(*i), expires.Unix(), uploadUUID(), *i})
+		s.grants[token] = &uploadGrant{robotID: robotID, index: *i, expires: expires}
+		entries = append(entries, uploadEntry{s.baseURL + "/uploads/" + token, http.MethodPut, true, "ali_dreame//" + robotID + "/" + strconv.Itoa(*i), expires.Unix(), uuid.NewString(), *i})
 	}
 	body, err := json.Marshal(struct {
 		ID     uint64                   `json:"id"`
@@ -113,7 +106,7 @@ func (s *uploadService) reply(traffic movaTraffic) (publication, bool) {
 	if err != nil {
 		panic(err)
 	} // Reply fields are JSON-compatible.
-	return publication{"/result/" + did + "/", string(body), false}, true
+	return publication{"/result/" + robotID + "/", string(body), false}, true
 }
 
 func (s *uploadService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -177,18 +170,18 @@ func (s *uploadService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &limit) {
 			http.Error(w, "upload too large", http.StatusRequestEntityTooLarge)
 		} else {
-			slog.Warn("map upload failed", "device_id", g.did, "index", g.index, "error", err)
+			slog.Warn("map upload failed", "device_id", g.robotID, "index", g.index, "error", err)
 			http.Error(w, "upload failed", http.StatusInternalServerError)
 		}
 		return
 	}
 	success = true
-	slog.Info("received map upload", "device_id", g.did, "index", g.index, "bytes", n)
+	slog.Info("received map upload", "device_id", g.robotID, "index", g.index, "bytes", n)
 	_, _ = io.WriteString(w, "ok\n")
 }
 
 func (s *uploadService) store(w http.ResponseWriter, r *http.Request, g *uploadGrant) (int64, error) {
-	dir := filepath.Join(s.dir, g.did)
+	dir := filepath.Join(s.dir, g.robotID)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return 0, err
 	}
