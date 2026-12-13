@@ -1,5 +1,7 @@
 # Robot CLI
 
+Use `moha serve` to start the Home Assistant service. Running `moha` with no arguments does the same thing.
+
 Use the same `MQTT_URL` or saved broker configuration as Moha. Replace the example device ID with yours.
 
 ```sh

@@ -12,8 +12,18 @@ import (
 	"strings"
 )
 
-// RunCLI runs a one-shot command without starting the web or discovery service.
+// RunCLI dispatches service startup and one-shot commands.
 func RunCLI(ctx context.Context, args []string, out, stderr io.Writer) error {
+	if len(args) == 0 {
+		return Run(ctx)
+	}
+	if args[0] == "serve" {
+		if len(args) != 1 {
+			return errors.New("usage: moha serve (no arguments)")
+		}
+		return Run(ctx)
+	}
+
 	flags := flag.NewFlagSet("moha", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	device := flags.String("device", "", "numeric MOVA device ID (defaults to MOVA_DEVICE_ID or saved config)")
@@ -21,7 +31,7 @@ func RunCLI(ctx context.Context, args []string, out, stderr io.Writer) error {
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: moha [--device DID] [--timeout 8s] get [audio-diagnostics | SIID.PIID ...]")
 		fmt.Fprintln(stderr, "       moha [--device DID] [--timeout DURATION] action {find-robot|play-test-sound|request-map|request-saved-map}")
-		fmt.Fprintln(stderr, "       moha   (start the Home Assistant service)")
+		fmt.Fprintln(stderr, "       moha [serve]   (start the Home Assistant service; default with no arguments)")
 		fmt.Fprintln(stderr, "       properties is an alias for get")
 		flags.PrintDefaults()
 	}

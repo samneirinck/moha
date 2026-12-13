@@ -2,9 +2,31 @@ package moha
 
 import (
 	"encoding/json"
+	"io"
 	"reflect"
+	"strings"
 	"testing"
 )
+
+func TestRunCLIServiceDispatch(t *testing.T) {
+	t.Setenv("MOHA_DEVICE_ID", "invalid!")
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"default", nil, "MOHA_DEVICE_ID must be"},
+		{"serve", []string{"serve"}, "MOHA_DEVICE_ID must be"},
+		{"unexpected argument", []string{"serve", "extra"}, "usage: moha serve"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := RunCLI(t.Context(), tc.args, io.Discard, io.Discard)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("RunCLI(%v) = %v; want error containing %q", tc.args, err, tc.want)
+			}
+		})
+	}
+}
 
 func TestParseCLICommand(t *testing.T) {
 	for _, tc := range []struct {
