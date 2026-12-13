@@ -28,6 +28,7 @@ type config struct {
 	MQTTURL            string `json:"mqtt_url"`
 	MQTTCAPEM          string `json:"mqtt_ca_pem,omitempty"`
 	MOVADeviceID       string `json:"mova_device_id,omitempty"`
+	capture            *robotCapture
 	uploads            *uploadService
 	savedMapDir        string
 	valetudoMap        bool

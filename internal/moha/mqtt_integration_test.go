@@ -94,6 +94,7 @@ func TestMQTTIntegration(t *testing.T) {
 	}
 	checkMOVAPublications(t, brokerURL, did)
 	checkAdditionalRobots(t, brokerURL)
+	t.Run("simulated fleet", func(t *testing.T) { checkSimulatedFleet(t, brokerURL) })
 	checkAvailability(t, brokerURL, id, "online")
 	stop()
 	checkAvailability(t, brokerURL, id, "offline")

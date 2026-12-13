@@ -38,7 +38,7 @@ type savedMapFrame struct {
 }
 
 // v108 map format: base64 + zlib, a 27-byte header, the pixel grid, and a
-// JSON tail. Layouts follow the MOVA Local mapimg.py/Tasshack format notes.
+// JSON tail. See the Tasshack format notes for the frame layout.
 func decodeSavedMapFrame(encoded string) (savedMapFrame, error) {
 	return decodeMapFrame(encoded, true)
 }

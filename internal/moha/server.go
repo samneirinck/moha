@@ -35,6 +35,16 @@ func Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	captureMode := os.Getenv("MOHA_CAPTURE")
+	cfg.capture, err = startCapture(filepath.Dir(path), captureMode)
+	if err != nil {
+		if captureMode != "" {
+			return err
+		}
+		// Read-only deployments should still be able to run the bridge.
+		slog.Warn("robot capture unavailable", "error", err)
+	}
+	defer cfg.capture.close()
 	addr := envOr("HTTP_ADDR", ":8080")
 	return serve(ctx, func(ctx context.Context) (net.Listener, error) {
 		return (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
@@ -56,6 +66,7 @@ func serve(ctx context.Context, listen func(context.Context) (net.Listener, erro
 			case mqttConfig = <-app.ready:
 				// Web setup supplies broker settings only; keep any startup default.
 				mqttConfig.MOVADeviceID = cfg.MOVADeviceID
+				mqttConfig.capture = cfg.capture
 				mqttConfig.uploads = cfg.uploads
 				mqttConfig.savedMapDir = cfg.savedMapDir
 				mqttConfig.valetudoMap = cfg.valetudoMap

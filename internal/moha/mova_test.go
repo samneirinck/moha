@@ -2,6 +2,7 @@ package moha
 
 import (
 	"encoding/json"
+	"log/slog"
 	"slices"
 	"testing"
 	"time"
@@ -108,7 +109,7 @@ func TestMOVAQueryTimeReply(t *testing.T) {
 
 func TestMOVAStateUpdates(t *testing.T) {
 	const (
-		status  = "/status/123/uid/model/eu/"
+		status  = "/status/123/uid/mova.vacuum.other/eu/"
 		battery = `{"data":{"method":"properties_changed","params":[{"siid":7,"piid":1,"value":90},{"siid":3,"piid":1,"value":87}]}}`
 	)
 	for _, tc := range []struct {
@@ -116,7 +117,7 @@ func TestMOVAStateUpdates(t *testing.T) {
 		want                 []publication
 	}{
 		{"battery", status, battery, []publication{{"moha/mova/123/battery", "87", true}}},
-		{"different robot", "/status/1234/uid/model/eu/", battery, nil},
+		{"mower", "/status/1234/uid/mova.mower.g2529b/eu/", battery, nil},
 		{"empty battery", status, `{"data":{"method":"properties_changed","params":[{"siid":3,"piid":1,"value":0}]}}`, []publication{{"moha/mova/123/battery", "0", true}}},
 		{"bad battery values", status, `{"data":{"method":"properties_changed","params":[{"siid":3,"piid":1,"value":101},{"siid":3,"piid":1,"value":null},{"siid":3,"piid":1,"value":"42"}]}}`, nil},
 		{"vacuum and battery", status, `{"data":{"method":"properties_changed","params":[{"siid":2,"piid":1,"value":6},{"siid":3,"piid":1,"value":87}]}}`, []publication{
@@ -125,7 +126,11 @@ func TestMOVAStateUpdates(t *testing.T) {
 		{"unknown vacuum state", status, `{"data":{"method":"properties_changed","params":[{"siid":2,"piid":1,"value":999}]}}`, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := movaStateUpdates(movaRobot{did: "123"}, tc.topic, []byte(tc.payload)); !slices.Equal(got, tc.want) {
+			traffic, ok := parseMOVATraffic(tc.topic, []byte(tc.payload), false)
+			if !ok {
+				t.Fatal("unexpected parse failure")
+			}
+			if got := traffic.stateUpdates(&unknownLog{logger: slog.New(slog.DiscardHandler)}); !slices.Equal(got, tc.want) {
 				t.Errorf("movaStateUpdates = %+v, want %+v", got, tc.want)
 			}
 		})

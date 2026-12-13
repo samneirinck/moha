@@ -119,40 +119,42 @@ func (traffic movaTraffic) reply(now time.Time) (publication, bool) {
 	}
 }
 
-func movaStateUpdates(robot movaRobot, topic string, payload []byte) []publication {
-	did := robot.did
-	if did == "" || !strings.HasPrefix(topic, "/status/"+did+"/") {
+func (t movaTraffic) stateUpdates(unknown *unknownLog) []publication {
+	if t.topicKind != "status" || t.method != "properties_changed" {
+		unknown.method(t)
 		return nil
 	}
-	var message struct {
-		Data struct {
-			Method string `json:"method"`
-			Params []struct {
-				propertyKey
-				DID   json.Number     `json:"did"`
-				Code  *int            `json:"code"`
-				Value json.RawMessage `json:"value"`
-			} `json:"params"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(payload, &message); err != nil || message.Data.Method != "properties_changed" {
+	var fields []json.RawMessage
+	if json.Unmarshal(t.params, &fields) != nil || fields == nil {
+		unknown.report(t, "invalid property list", propertyKey{}, 0)
 		return nil
 	}
 	var updates []publication
-	for _, property := range message.Data.Params {
-		if property.DID != "" && property.DID != json.Number(did) || property.Code != nil && *property.Code != 0 {
+	for _, raw := range fields {
+		var field liveMapField
+		if json.Unmarshal(raw, &field) != nil || field.SIID == 0 || field.PIID == 0 {
+			unknown.report(t, "invalid property", propertyKey{}, 0)
 			continue
 		}
-		if update, ok := robot.propertyUpdate(property.propertyKey, property.Value); ok {
-			updates = append(updates, update)
+		if field.DID != "" && string(field.DID) != t.robot.did || field.Code != nil && *field.Code != 0 {
+			continue
 		}
+		if t.robot.isVacuum() {
+			if update, ok := t.robot.propertyUpdate(field.propertyKey, field.Value); ok {
+				updates = append(updates, update)
+				continue
+			}
+			if t.robot.profile().maps && field.SIID == 6 && (field.PIID == 1 || field.PIID == 3) {
+				continue // Live map frame or upload reference.
+			}
+		}
+		unknown.report(t, "unhandled property", field.propertyKey, 0)
 	}
 	return updates
 }
 
 func movaVacuumState(value int) string {
-	// Common states from MOVA Local's entity spec and State enum. Leave
-	// unrecognized values alone rather than assuming the robot is idle.
+	// Leave unrecognized values alone rather than assuming the robot is idle.
 	switch value {
 	case 1, 7, 9, 12: // Sweeping, mopping, washing, sweeping and mopping.
 		return "cleaning"

@@ -198,6 +198,7 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 	online.Store(true)
 	slog.Info("connected to MQTT broker")
 	robots := registry.robots
+	unknown := &unknownLog{logger: slog.Default()}
 	var mapTick <-chan time.Time
 	mapsOnDisk := savedMapWatcher{dir: cfg.savedMapDir, valetudo: cfg.valetudoMap, skipPNG: !cfg.publishSavedMapPNG, seen: make(map[string]os.FileInfo)}
 	nativeStates := make(map[string]*nativeVacuumState)
@@ -391,12 +392,9 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 				go runFindRobotPress(ctx, target, job.done)
 				continue
 			}
-			traffic, ok := parseMOVATraffic(msg.Topic(), msg.Payload(), msg.Retained())
+			traffic, updates, ok := unknown.inspect(msg.Topic(), msg.Payload(), msg.Retained(), robots, cfg.capture)
 			if !ok {
 				continue
-			}
-			if previous := robots[traffic.robot.did]; previous.model != "" && previous.model != traffic.robot.model {
-				continue // Do not change capabilities based on conflicting traffic for the same DID.
 			}
 			if err := handleMOVATraffic(ctx, client, traffic, availability, registry, cfg); err != nil {
 				return err
@@ -405,17 +403,17 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 			startInitialRead(robot)
 			if robot.isVacuum() && traffic.topicKind == "status" {
 				mapsOnDisk.observeMapPush(traffic, time.Now())
-				for _, update := range movaStateUpdates(robot, msg.Topic(), msg.Payload()) {
-					mapsOnDisk.observeVacuumState(robot, update)
-					if job := volumeJobs[robot.did]; job != nil && update.topic == movaStateTopic(robot.did, "volume") {
-						job.pushed = true
-					}
-					if pushed := initialReads[robot.did]; pushed != nil {
-						pushed[update.topic] = true
-					}
-					if err := publishTelemetry(robot, update); err != nil {
-						return err
-					}
+			}
+			for _, update := range updates {
+				mapsOnDisk.observeVacuumState(robot, update)
+				if job := volumeJobs[robot.did]; job != nil && update.topic == movaStateTopic(robot.did, "volume") {
+					job.pushed = true
+				}
+				if pushed := initialReads[robot.did]; pushed != nil {
+					pushed[update.topic] = true
+				}
+				if err := publishTelemetry(robot, update); err != nil {
+					return err
 				}
 			}
 		}

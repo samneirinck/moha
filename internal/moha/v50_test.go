@@ -2,6 +2,7 @@ package moha
 
 import (
 	"encoding/json"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -67,7 +68,8 @@ func TestV50LocalTelemetry(t *testing.T) {
 		if r.model != v50Model {
 			expected = nil
 		}
-		for _, got := range [][]publication{initialVacuumUpdates(r, []byte(items)), movaStateUpdates(r, "/status/123/uid/model/eu/", []byte(`{"data":{"method":"properties_changed","params":`+items+`}}`))} {
+		traffic := movaTraffic{robot: r, topicKind: "status", method: "properties_changed", params: json.RawMessage(items)}
+		for _, got := range [][]publication{initialVacuumUpdates(r, []byte(items)), traffic.stateUpdates(&unknownLog{logger: slog.New(slog.DiscardHandler)})} {
 			if !slices.Equal(got, expected) {
 				t.Fatalf("%s updates: %+v", r.model, got)
 			}
