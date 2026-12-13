@@ -2,6 +2,8 @@
 
 Moha connects MOVA and Dreame robots to Home Assistant through a local MQTT broker. It discovers each robot, publishes its status, and translates Home Assistant commands into requests the robot understands.
 
+**This is a personal project.** I build Moha primarily for the robots and Home Assistant setup I use at home. If you’re working on a similar setup, you or your coding agent can use it as inspiration or a starting point. Check the model-specific behavior against your own hardware.
+
 ## Robot support
 
 | Robot | What works |
