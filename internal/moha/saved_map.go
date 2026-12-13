@@ -346,7 +346,7 @@ func sameMapFile(a, b os.FileInfo) bool {
 }
 
 func (s *savedMapWatcher) scan(robot movaRobot, availability string) []publication {
-	if s.dir == "" || robot.model != v50Model || !movaDIDPattern.MatchString(robot.did) {
+	if s.dir == "" || !robot.profile().maps || !movaDIDPattern.MatchString(robot.did) {
 		return nil
 	}
 	did := robot.did

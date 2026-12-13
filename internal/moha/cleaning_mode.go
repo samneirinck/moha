@@ -78,7 +78,7 @@ func cleaningModeWrite(did string, result json.RawMessage, bits int) (uint32, er
 	return (group &^ 3) | uint32(bits), nil
 }
 
-func setCleaningMode(ctx context.Context, cfg config, bits int) (publication, error) {
+func (robot movaRobot) setCleaningMode(ctx context.Context, cfg config, bits int) (publication, error) {
 	result, err := readMOVAProperties(ctx, cfg, []propertyKey{cleaningGroupKey, {4, 7}, {4, 26}, {4, 50}})
 	if result == nil && err != nil {
 		return publication{}, err
@@ -87,5 +87,5 @@ func setCleaningMode(ctx context.Context, cfg config, bits int) (publication, er
 	if err != nil {
 		return publication{}, err
 	}
-	return writeVacuumIntProperty(ctx, cfg, cleaningGroupKey, int64(value), vacuumCleaningMode)
+	return robot.writeVacuumProperty(ctx, cfg, cleaningGroupKey, int64(value), vacuumCleaningMode)
 }

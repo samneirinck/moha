@@ -72,7 +72,7 @@ type uploadEntry struct {
 }
 
 func (s *uploadService) reply(traffic movaTraffic) (publication, bool) {
-	if s == nil || traffic.topicKind != "query" || traffic.method != tmpUploadMethod || traffic.robot.model != v50Model || traffic.requestID == nil || !movaDIDPattern.MatchString(traffic.robot.did) {
+	if s == nil || traffic.topicKind != "query" || traffic.method != tmpUploadMethod || !traffic.robot.profile().maps || traffic.requestID == nil || !movaDIDPattern.MatchString(traffic.robot.did) {
 		return publication{}, false
 	}
 	var req struct {

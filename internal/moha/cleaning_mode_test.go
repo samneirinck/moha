@@ -18,7 +18,7 @@ func TestCleaningModePreservesPackedSettings(t *testing.T) {
 		name string
 		bits uint32
 	}{{"Vacuum", 2}, {"Mop", 1}, {"Vacuum and mop", 0}, {"Mop after vacuuming", 3}} {
-		target, cmd := nativeVacuumTarget(topic, []byte(tc.name), false)
+		target, cmd := robotProfiles[v50Model].nativeVacuumTarget(topic, []byte(tc.name), false)
 		if target != did || cmd.word != vacuumCleaningMode || cmd.level != int(tc.bits) {
 			t.Fatalf("unexpected target %s: %+v", target, cmd)
 		}
@@ -31,7 +31,7 @@ func TestCleaningModePreservesPackedSettings(t *testing.T) {
 		if !ok || update.payload != tc.name || update.topic != movaStateTopic(did, vacuumCleaningMode) {
 			t.Fatalf("wrong confirmation for %s: %+v", tc.name, update)
 		}
-		if target, _ := nativeVacuumTarget(topic, []byte(tc.name), true); target != "" {
+		if target, _ := robotProfiles[v50Model].nativeVacuumTarget(topic, []byte(tc.name), true); target != "" {
 			t.Fatal("accepted retained mode change")
 		}
 	}

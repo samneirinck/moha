@@ -129,7 +129,7 @@ type liveMapField struct {
 }
 
 func (s *savedMapWatcher) observeMapPush(traffic movaTraffic, now time.Time) {
-	if s.dir == "" || traffic.robot.model != v50Model || traffic.method != "properties_changed" {
+	if s.dir == "" || !traffic.robot.profile().maps || traffic.method != "properties_changed" {
 		return
 	}
 	// Decode each entry separately so a malformed property cannot hide the map.
@@ -185,7 +185,7 @@ type actionMapField struct {
 }
 
 func (s *savedMapWatcher) observeVacuumState(robot movaRobot, update publication) {
-	if s.dir == "" || robot.model != v50Model || update.topic != movaStateTopic(robot.did, "vacuum") {
+	if s.dir == "" || !robot.profile().maps || update.topic != movaStateTopic(robot.did, "vacuum") {
 		return
 	}
 	l := s.liveFor(robot.did)

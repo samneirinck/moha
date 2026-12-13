@@ -33,16 +33,16 @@ func TestAppSettingCatalog(t *testing.T) {
 			payload = s.options[0].label
 		}
 		topic := cfg["command_topic"].(string)
-		did, cmd := nativeVacuumTarget(topic, []byte(payload), false)
+		did, cmd := robotProfiles[v50Model].nativeVacuumTarget(topic, []byte(payload), false)
 		if did != r.did || cmd.word != vacuumAppSetting || v50AppSettings[cmd.setting].key != s.key {
 			t.Fatalf("bad route: %s %s %+v", component, did, cmd)
 		}
-		if did, _ := nativeVacuumTarget(topic, []byte(payload), true); did != "" {
+		if did, _ := robotProfiles[v50Model].nativeVacuumTarget(topic, []byte(payload), true); did != "" {
 			t.Fatalf("accepted retained setting %s", s.key)
 		}
 	}
 	for _, suffix := range []string{"multi_floor_map", "camera", "reset_map", "unknown"} {
-		if did, _ := nativeVacuumTarget("moha/mova/123/settings/"+suffix+"/set", []byte("ON"), false); did != "" {
+		if did, _ := robotProfiles[v50Model].nativeVacuumTarget("moha/mova/123/settings/"+suffix+"/set", []byte("ON"), false); did != "" {
 			t.Fatalf("accepted unlisted setting %s", suffix)
 		}
 	}

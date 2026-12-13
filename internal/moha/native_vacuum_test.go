@@ -29,11 +29,11 @@ func TestNativeVacuumTargets(t *testing.T) {
 		{vacuumCustomSuffix, `delete_map`, "", nil, 0},
 	} {
 		topic := movaTopicPrefix + "123" + tc.suffix
-		did, cmd := nativeVacuumTarget(topic, []byte(tc.payload), false)
+		did, cmd := robotProfiles[v50Model].nativeVacuumTarget(topic, []byte(tc.payload), false)
 		if cmd.word != tc.word || (did != "") != (tc.word != "") || !slices.Equal(cmd.rooms, tc.rooms) || (cmd.level+cmd.repeats) != tc.number {
 			t.Errorf("%q: got %q %+v", tc.payload, did, cmd)
 		}
-		if did, _ := nativeVacuumTarget(topic, []byte(tc.payload), true); did != "" {
+		if did, _ := robotProfiles[v50Model].nativeVacuumTarget(topic, []byte(tc.payload), true); did != "" {
 			t.Errorf("accepted retained %q", tc.payload)
 		}
 	}

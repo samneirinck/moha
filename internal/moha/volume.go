@@ -31,37 +31,9 @@ type volumeResult struct {
 	err    error
 }
 
-func writeVolume(ctx context.Context, cfg config, level int) (publication, error) {
+func (robot movaRobot) writeVolume(ctx context.Context, cfg config, level int) (publication, error) {
 	if level < volumeMin || level > volumeMax {
 		return publication{}, errors.New("volume out of range")
 	}
-	return writeVacuumIntProperty(ctx, cfg, propertyKey{7, 1}, int64(level), "volume")
-}
-
-func writeVacuumIntProperty(ctx context.Context, cfg config, key propertyKey, value int64, entity string) (publication, error) {
-	return writeVacuumProperty(ctx, cfg, key, value, entity)
-}
-
-func writeVacuumProperty(ctx context.Context, cfg config, key propertyKey, value any, entity string) (publication, error) {
-	params := []struct {
-		propertyRequest
-		Value any `json:"value"`
-	}{{propertyRequest{cfg.MOVADeviceID, key}, value}}
-	result, err := callMOVA(ctx, cfg, "set_properties", params)
-	if err != nil {
-		return publication{}, err
-	}
-	if err := checkPropertyResults(result, 1); err != nil {
-		return publication{}, err
-	}
-	// The write reply is only an acknowledgement. Display the actual setting.
-	raw, err := readMOVAProperties(ctx, cfg, []propertyKey{key})
-	if err != nil {
-		return publication{}, err
-	}
-	updates := initialVacuumUpdates(movaRobot{did: cfg.MOVADeviceID, model: v50Model}, raw)
-	if len(updates) != 1 || updates[0].topic != movaStateTopic(cfg.MOVADeviceID, entity) {
-		return publication{}, errors.New("robot did not confirm the requested property")
-	}
-	return updates[0], nil
+	return robot.writeVacuumProperty(ctx, cfg, propertyKey{7, 1}, int64(level), "volume")
 }

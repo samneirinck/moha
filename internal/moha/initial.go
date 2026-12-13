@@ -47,14 +47,15 @@ func readInitialVacuum(ctx context.Context, cfg config, robot movaRobot, results
 
 func initialKeys(robot movaRobot) []propertyKey {
 	keys := slices.Clone(vacuumInitialKeys)
-	if robot.model == v50Model {
-		for _, s := range v50Sensors {
-			keys = append(keys, propertyKey{s.siid, s.piid})
-		}
+	profile := robot.profile()
+	for _, s := range profile.sensors {
+		keys = append(keys, propertyKey{s.siid, s.piid})
+	}
+	if profile.packedCleaningMode {
 		keys = append(keys, cleaningGroupKey)
-		for _, setting := range v50AppSettings {
-			keys = append(keys, setting.property)
-		}
+	}
+	for _, setting := range profile.settings {
+		keys = append(keys, setting.property)
 	}
 	return keys
 }
@@ -85,31 +86,30 @@ func initialVacuumUpdates(robot movaRobot, result json.RawMessage) []publication
 }
 
 func (robot movaRobot) propertyUpdate(key propertyKey, raw json.RawMessage) (publication, bool) {
-	if robot.model == v50Model {
-		for _, setting := range v50AppSettings {
-			if key == setting.property {
-				label, ok := setting.value(raw)
-				if !ok {
-					return publication{}, false
-				}
-				return publication{movaStateTopic(robot.did, setting.key), label, true}, true
-			}
-		}
-		if key == cleaningGroupKey {
-			group, ok := decodeCleaningGroup(raw)
+	profile := robot.profile()
+	for _, setting := range profile.settings {
+		if key == setting.property {
+			label, ok := setting.value(raw)
 			if !ok {
 				return publication{}, false
 			}
-			return publication{movaStateTopic(robot.did, vacuumCleaningMode), v50CleaningModes[group&3], true}, true
+			return publication{movaStateTopic(robot.did, setting.key), label, true}, true
 		}
-		for _, s := range v50Sensors {
-			if key == (propertyKey{s.siid, s.piid}) {
-				v, ok := s.decode(raw)
-				if !ok {
-					return publication{}, false
-				}
-				return publication{movaStateTopic(robot.did, s.key), v, true}, true
+	}
+	if profile.packedCleaningMode && key == cleaningGroupKey {
+		group, ok := decodeCleaningGroup(raw)
+		if !ok {
+			return publication{}, false
+		}
+		return publication{movaStateTopic(robot.did, vacuumCleaningMode), v50CleaningModes[group&3], true}, true
+	}
+	for _, s := range profile.sensors {
+		if key == (propertyKey{s.siid, s.piid}) {
+			v, ok := s.decode(raw)
+			if !ok {
+				return publication{}, false
 			}
+			return publication{movaStateTopic(robot.did, s.key), v, true}, true
 		}
 	}
 	var value *int

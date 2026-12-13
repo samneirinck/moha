@@ -57,7 +57,7 @@ func (s appSetting) discovery(did string) (string, map[string]any) {
 	return "select", attrs
 }
 
-func appSettingTarget(topic string, payload []byte, retained bool) (string, nativeVacuumCommand) {
+func (profile robotProfile) appSettingTarget(topic string, payload []byte, retained bool) (string, nativeVacuumCommand) {
 	if retained || len(payload) > 32 {
 		return "", nativeVacuumCommand{}
 	}
@@ -67,11 +67,11 @@ func appSettingTarget(topic string, payload []byte, retained bool) (string, nati
 	if !prefix || !cut || !suffix || !movaDIDPattern.MatchString(did) {
 		return "", nativeVacuumCommand{}
 	}
-	i := slices.IndexFunc(v50AppSettings, func(s appSetting) bool { return s.key == key })
+	i := slices.IndexFunc(profile.settings, func(s appSetting) bool { return s.key == key })
 	if i < 0 {
 		return "", nativeVacuumCommand{}
 	}
-	a := v50AppSettings[i]
+	a := profile.settings[i]
 	cmd := nativeVacuumCommand{word: vacuumAppSetting, setting: i}
 	if a.options == nil {
 		switch string(payload) {
@@ -282,11 +282,12 @@ func appSettingValue(s appSetting, did string, raw json.RawMessage, level int) (
 	return level, nil
 }
 
-func setAppSetting(ctx context.Context, cfg config, cmd nativeVacuumCommand) (publication, error) {
-	if cmd.setting < 0 || cmd.setting >= len(v50AppSettings) {
+func (robot movaRobot) setAppSetting(ctx context.Context, cfg config, cmd nativeVacuumCommand) (publication, error) {
+	settings := robot.profile().settings
+	if cmd.setting < 0 || cmd.setting >= len(settings) {
 		return publication{}, errors.New("unknown app setting")
 	}
-	s := v50AppSettings[cmd.setting]
+	s := settings[cmd.setting]
 	raw, err := readMOVAProperties(ctx, cfg, s.readKeys())
 	if raw == nil && err != nil {
 		return publication{}, err
@@ -295,5 +296,5 @@ func setAppSetting(ctx context.Context, cfg config, cmd nativeVacuumCommand) (pu
 	if err != nil {
 		return publication{}, err
 	}
-	return writeVacuumProperty(ctx, cfg, s.property, value, s.key)
+	return robot.writeVacuumProperty(ctx, cfg, s.property, value, s.key)
 }

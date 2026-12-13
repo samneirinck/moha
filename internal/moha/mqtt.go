@@ -129,6 +129,7 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 	}
 	vacuumResults := make(chan vacuumResult)
 	startVacuumCommand := func(did string, cmd nativeVacuumCommand) {
+		robot := registry.robots[did]
 		vacuumJobs[did] = &vacuumJob{}
 		target := cfg
 		target.MOVADeviceID = did
@@ -136,7 +137,7 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 			requestCtx, stop := context.WithTimeout(ctx, movaCommandTimeout)
 			defer stop()
 			started := time.Now()
-			update, reply, err := sendNativeVacuumCommand(requestCtx, target, cmd)
+			update, reply, err := robot.sendNativeVacuumCommand(requestCtx, target, cmd)
 			select {
 			case vacuumResults <- vacuumResult{did, cmd.word, started, update, reply, err}:
 			case <-ctx.Done():
@@ -152,13 +153,14 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 	volumeJobs := make(map[string]*volumeJob)
 	volumeResults := make(chan volumeResult)
 	startVolume := func(did string, level int) {
+		robot := registry.robots[did]
 		volumeJobs[did] = &volumeJob{}
 		target := cfg
 		target.MOVADeviceID = did
 		initialWorkers.Go(func() {
 			requestCtx, stop := context.WithTimeout(ctx, 2*movaCommandTimeout)
 			defer stop()
-			update, err := writeVolume(requestCtx, target, level)
+			update, err := robot.writeVolume(requestCtx, target, level)
 			select {
 			case volumeResults <- volumeResult{did, update, err}:
 			case <-ctx.Done():
@@ -206,7 +208,7 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 		return nativeStates[did]
 	}
 	publishTelemetry := func(robot movaRobot, update publication) error {
-		if robot.model == v50Model {
+		if robot.profile().nativeControls {
 			state := stateFor(robot.did)
 			if state.observe(robot.did, update) {
 				merged := state.publication(robot.did)
@@ -227,7 +229,7 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 	}
 	liveResults := make(chan liveResult)
 	pollLiveMap := func(robot movaRobot) {
-		if !mapsOnDisk.valetudo || robot.model != v50Model {
+		if !mapsOnDisk.valetudo || !robot.profile().maps {
 			return
 		}
 		now := time.Now()
@@ -255,7 +257,7 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 					return err
 				}
 			}
-			if robot.model == v50Model {
+			if robot.profile().nativeControls && robot.profile().maps {
 				state := stateFor(robot.did)
 				if state.setRooms(mapsOnDisk.cached[robot.did].rooms) {
 					if err := publish(ctx, client, state.publication(robot.did)); err != nil {
@@ -342,23 +344,13 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 			}
 			initialReads[result.did] = nil
 		case msg := <-inbox:
-			if did, word := vacuumCommandTarget(msg.Topic(), msg.Payload(), msg.Retained()); did != "" {
-				if robots[did].model == v50Model {
-					if job := vacuumJobs[did]; job != nil {
-						job.pending = queueVacuumCommand(job.pending, word)
-					} else {
-						cmd := nativeVacuumCommand{word: word}
-						if word != vacuumSpot || cmd.bindSpot(mapsOnDisk.cached[did], stateFor(did), mapsOnDisk.live[did], time.Now()) {
-							startVacuumCommand(did, cmd)
-						} else {
-							slog.Warn("spot clean refused: needs fresh on-map pose while idle or paused", "device_id", did)
-						}
-					}
+			if did, cmd := registry.vacuumTarget(msg.Topic(), msg.Payload(), msg.Retained()); did != "" {
+				if job := vacuumJobs[did]; job != nil {
+					job.pending = queueVacuumCommand(job.pending, cmd.word)
+					continue
 				}
-				continue
-			}
-			if did, cmd := nativeVacuumTarget(msg.Topic(), msg.Payload(), msg.Retained()); did != "" {
-				if robots[did].model != v50Model || vacuumJobs[did] != nil {
+				if cmd.word == vacuumSpot && !cmd.bindSpot(mapsOnDisk.cached[did], stateFor(did), mapsOnDisk.live[did], time.Now()) {
+					slog.Warn("spot clean refused: needs fresh on-map pose while idle or paused", "device_id", did)
 					continue
 				}
 				if cmd.word == vacuumCleanSegment && !cmd.bindRooms(mapsOnDisk.cached[did]) {
@@ -369,7 +361,7 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 				continue
 			}
 			if did, level := volumeTarget(msg.Topic(), msg.Payload(), msg.Retained()); did != "" {
-				if robots[did].model == v50Model {
+				if robots[did].profile().speakerVolume {
 					if job := volumeJobs[did]; job != nil {
 						job.pending = level
 					} else {

@@ -1,5 +1,16 @@
 # Moha
 
+## Adding robots and features
+
+Start in [`internal/moha/profiles.go`](internal/moha/profiles.go). A profile lists what a specific model supports **in addition to** the common behavior for its kind. Unknown vacuums keep their basic telemetry and Find Robot button. Mowers do not inherit vacuum behavior.
+
+1. For a new MOVA or Dreame vacuum, add its exact model ID to `robotProfiles`. Start with only verified sensors, using `v50.go` as a format example. Do not copy controls based on a similar model name.
+2. A `scalarSensor` row drives Home Assistant discovery, startup reads, and live updates. Add optional code labels via `labels`. A compatible switch or select goes in the profile's `settings` list; check the write constraints in `app_settings.go` first.
+3. Enable control and map flags only for compatible protocols. Fan and volume writes need matching readback sensors. For a different wire format, add a decoder or command handler in the feature file rather than checking model names in MQTT code.
+4. Test with `go test ./...`. See `profiles_test.go` for a sensor-only example and command isolation checks.
+
+**Code map:** `mova.go` parses robot messages, `devices.go` remembers identities, and `mqtt.go` schedules work. `discovery.go` describes entities. `initial.go` decodes both startup and pushed properties. `native_vacuum.go` routes vacuum commands; `properties.go` handles property reads, writes and confirmation. A new robot kind or non-MIOT protocol needs its own behavior, not just a profile entry.
+
 ## Mosquitto setup for MOVA
 
 Use the same broker as Home Assistant; no bridge is needed. If your existing Mosquitto listener already allows anonymous clients, add the TLS listener as shown below. Leave any existing authentication settings in place.

@@ -28,21 +28,44 @@ const (
 	vacuumFan            = "fan_speed"
 )
 
-func nativeVacuumTarget(topic string, payload []byte, retained bool) (string, nativeVacuumCommand) {
+// Select the command allowlist from the registered robot, never the payload.
+func (registry *deviceRegistry) vacuumTarget(topic string, payload []byte, retained bool) (string, nativeVacuumCommand) {
+	rest, ok := strings.CutPrefix(topic, movaTopicPrefix)
+	if !ok {
+		return "", nativeVacuumCommand{}
+	}
+	did, _, _ := strings.Cut(rest, "/")
+	robot, known := registry.robots[did]
+	if !known || !robot.isVacuum() {
+		return "", nativeVacuumCommand{}
+	}
+	return robot.profile().nativeVacuumTarget(topic, payload, retained)
+}
+
+func (profile robotProfile) nativeVacuumTarget(topic string, payload []byte, retained bool) (string, nativeVacuumCommand) {
 	if retained || len(payload) > 2048 {
 		return "", nativeVacuumCommand{}
 	}
-	if did, cmd := appSettingTarget(topic, payload, retained); did != "" {
+	if did, word := vacuumCommandTarget(topic, payload, retained); did != "" && profile.nativeControls && (word != vacuumSpot || profile.maps) {
+		return did, nativeVacuumCommand{word: word}
+	}
+	if did, cmd := profile.appSettingTarget(topic, payload, retained); did != "" {
 		return did, cmd
 	}
-	if did, bits := cleaningModeTarget(topic, payload, retained); did != "" {
+	if did, bits := cleaningModeTarget(topic, payload, retained); profile.packedCleaningMode && did != "" {
 		return did, nativeVacuumCommand{word: vacuumCleaningMode, level: bits}
+	}
+	if !profile.nativeControls {
+		return "", nativeVacuumCommand{}
 	}
 	for _, suffix := range []string{vacuumFanSuffix, vacuumSegmentsSuffix, vacuumCustomSuffix} {
 		rest, prefix := strings.CutPrefix(topic, movaTopicPrefix)
 		did, ok := strings.CutSuffix(rest, suffix)
 		if !prefix || !ok || !movaDIDPattern.MatchString(did) {
 			continue
+		}
+		if suffix != vacuumFanSuffix && !profile.maps {
+			break
 		}
 		switch suffix {
 		case vacuumFanSuffix:
@@ -245,16 +268,16 @@ func mapReferenceMD5(raw json.RawMessage) string {
 	return strings.ToLower(ref.MD5)
 }
 
-func sendNativeVacuumCommand(ctx context.Context, cfg config, cmd nativeVacuumCommand) (publication, json.RawMessage, error) {
+func (robot movaRobot) sendNativeVacuumCommand(ctx context.Context, cfg config, cmd nativeVacuumCommand) (publication, json.RawMessage, error) {
 	switch cmd.word {
 	case vacuumFan:
-		update, err := writeVacuumIntProperty(ctx, cfg, propertyKey{4, 4}, int64(cmd.level), "suction_code")
+		update, err := robot.writeVacuumProperty(ctx, cfg, propertyKey{4, 4}, int64(cmd.level), "suction_code")
 		return update, nil, err
 	case vacuumAppSetting:
-		update, err := setAppSetting(ctx, cfg, cmd)
+		update, err := robot.setAppSetting(ctx, cfg, cmd)
 		return update, nil, err
 	case vacuumCleaningMode:
-		update, err := setCleaningMode(ctx, cfg, cmd.level)
+		update, err := robot.setCleaningMode(ctx, cfg, cmd.level)
 		return update, nil, err
 	case vacuumRequestMap:
 		result, err := sendMapRequest(ctx, cfg, liveMapInput)
