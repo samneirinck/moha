@@ -18,8 +18,10 @@ Moha connects MOVA and Dreame robots to Home Assistant through a local MQTT brok
 2. With Go installed, run this from the repository root, replacing `broker.local` with your broker's address:
 
    ```sh
-   MQTT_URL=mqtt://broker.local:1883 go run ./cmd/moha
+   MQTT_URL=mqtt://broker.local:1883 go run ./cmd/moha serve
    ```
+
+   `serve` is the default when no command is given.
 
 3. Open **Settings → Devices & services → MQTT** in Home Assistant. Each robot appears as a separate device after Moha receives its first message.
 

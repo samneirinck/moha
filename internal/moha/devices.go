@@ -8,13 +8,18 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 )
+
+const registrySaveRetryDelay = 5 * time.Second
 
 // robotRegistry remembers robot identities for one MQTT broker endpoint.
 // An ID learned on one broker must not be used to address a robot on another.
 type robotRegistry struct {
 	path, broker string
 	robots       map[string]robotIdentity
+	dirty        bool
+	retryAfter   time.Time
 }
 
 type storedRobotRegistry struct {
@@ -58,11 +63,14 @@ func loadRobotRegistry(path, brokerEndpoint string) (*robotRegistry, error) {
 	return registry, nil
 }
 
-func (r *robotRegistry) remember(robot robotIdentity) error {
-	if r.robots[robot.robotID] == robot {
+func (r *robotRegistry) remember(robot robotIdentity, now time.Time) error {
+	if r.robots[robot.robotID] != robot {
+		r.robots[robot.robotID] = robot
+		r.dirty = true
+	}
+	if !r.dirty || now.Before(r.retryAfter) {
 		return nil
 	}
-	r.robots[robot.robotID] = robot
 	saved := storedRobotRegistry{Broker: r.broker}
 	for _, robotID := range slices.Sorted(maps.Keys(r.robots)) {
 		robot := r.robots[robotID]
@@ -70,5 +78,13 @@ func (r *robotRegistry) remember(robot robotIdentity) error {
 			saved.Robots = append(saved.Robots, storedRobot{RobotID: robotID, Model: robot.model, Firmware: robot.firmware})
 		}
 	}
-	return saveJSON(r.path, saved)
+	if err := saveJSON(r.path, saved); err != nil {
+		// Keep the identity usable in memory. Retry on later traffic, but
+		// do not hit a failing disk for every incoming message.
+		r.retryAfter = now.Add(registrySaveRetryDelay)
+		return err
+	}
+	r.dirty = false
+	r.retryAfter = time.Time{}
+	return nil
 }

@@ -15,15 +15,16 @@ const defaultMQTTURL = "mqtt://localhost:1883"
 
 var robotIDPattern = regexp.MustCompile(`^-?[0-9]{1,20}$`)
 
+// config contains the settings that can be saved on disk or used by the CLI.
 type config struct {
-	MQTTURL            string `json:"mqtt_url"`
-	MQTTCAPEM          string `json:"mqtt_ca_pem,omitempty"`
-	RobotID            string `json:"mova_device_id,omitempty"`
-	capture            *robotCapture
-	uploads            *uploadService
-	savedMapDir        string
-	valetudoMap        bool
-	publishSavedMapPNG bool
+	MQTTURL   string `json:"mqtt_url"`
+	MQTTCAPEM string `json:"mqtt_ca_pem,omitempty"`
+	RobotID   string `json:"mova_device_id,omitempty"`
+}
+
+func (cfg config) forRobot(robotID string) config {
+	cfg.RobotID = robotID
+	return cfg
 }
 
 func (cfg config) broker() (broker.Settings, error) {

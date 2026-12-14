@@ -1,4 +1,5 @@
-package moha
+// Package capture writes private, bounded JSONL captures of robot messages.
+package capture
 
 import (
 	"bytes"
@@ -6,7 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
-	"sync/atomic"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -21,16 +22,20 @@ type capturedMessage struct {
 	Binary  []byte          `json:"payload_base64,omitempty"`
 }
 
-// One private file per service run, shared across MQTT reconnects. A slow
-// disk must not stall robot replies or cause an unbounded in-memory backlog.
-type robotCapture struct {
-	all     bool
-	queue   chan capturedMessage
-	done    chan struct{}
-	dropped atomic.Uint64
+// Recorder owns a single capture file and a bounded queue. A nil Recorder
+// discards messages, allowing the service to disable capture without branching.
+type Recorder struct {
+	all   bool
+	queue chan capturedMessage
+	done  chan struct{}
+
+	mu      sync.Mutex
+	closed  bool
+	dropped uint64
 }
 
-func startCapture(dir, mode string) (*robotCapture, error) {
+// Open opens one capture file. Mode is off, unknown (the default), or all.
+func Open(dir, mode string) (*Recorder, error) {
 	switch mode {
 	case "off":
 		return nil, nil
@@ -47,32 +52,44 @@ func startCapture(dir, mode string) (*robotCapture, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &robotCapture{all: mode == "all", queue: make(chan capturedMessage, 32), done: make(chan struct{})}
+	c := &Recorder{all: mode == "all", queue: make(chan capturedMessage, 32), done: make(chan struct{})}
 	slog.Warn("sensitive robot capture enabled", "mode", mode, "path", file.Name(), "max_bytes", captureLimit)
 	go c.write(file, captureLimit)
 	return c, nil
 }
 
-func (c *robotCapture) record(topic string, payload []byte, reason string) {
+// Record queues a message without waiting for disk. In unknown mode only
+// messages with a reason are recorded.
+func (c *Recorder) Record(topic string, payload []byte, reason string) {
 	if c == nil || (!c.all && reason == "") {
+		return
+	}
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
 		return
 	}
 	select {
 	case <-c.done:
+		c.mu.Unlock()
 		return
 	default:
 	}
 	msg := capturedMessage{Time: time.Now().UTC(), Topic: topic, Reason: reason, Binary: bytes.Clone(payload)}
+	firstDrop := false
 	select {
 	case c.queue <- msg:
 	default:
-		if c.dropped.Add(1) == 1 {
-			slog.Warn("robot capture queue full; dropping messages")
-		}
+		c.dropped++
+		firstDrop = c.dropped == 1
+	}
+	c.mu.Unlock()
+	if firstDrop {
+		slog.Warn("robot capture queue full; dropping messages")
 	}
 }
 
-func (c *robotCapture) write(file *os.File, remaining int) {
+func (c *Recorder) write(file *os.File, remaining int) {
 	defer close(c.done)
 	defer func() {
 		if err := file.Close(); err != nil {
@@ -100,13 +117,25 @@ func (c *robotCapture) write(file *os.File, remaining int) {
 	}
 }
 
-func (c *robotCapture) close() {
+// Close stops accepting messages and waits for the writer to finish. It is
+// safe to call concurrently with Record or another Close.
+func (c *Recorder) Close() {
 	if c == nil {
 		return
 	}
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		<-c.done
+		return
+	}
+	c.closed = true
 	close(c.queue)
+	dropped := c.dropped
+	c.mu.Unlock()
+
 	<-c.done
-	if n := c.dropped.Load(); n > 0 {
-		slog.Warn("robot capture messages dropped", "count", n)
+	if dropped > 0 {
+		slog.Warn("robot capture messages dropped", "count", dropped)
 	}
 }

@@ -185,7 +185,7 @@ func localizedCleanRequest(robotID string, cmd vacuumCommand, raw json.RawMessag
 	var activeMD5 string
 	suction, water := 1, 2
 	for _, field := range fields {
-		if field.Code == nil || *field.Code != 0 || field.RobotID != "" && string(field.RobotID) != robotID {
+		if !field.isReadSuccessFor(robotID) {
 			continue
 		}
 		switch field.propertyKey {

@@ -58,7 +58,7 @@ func TestMQTTIntegration(t *testing.T) {
 		defer close(done)
 		serveErr = serveHTTPAndMQTT(ctx, func(context.Context) (net.Listener, error) {
 			return listener, nil
-		}, config{}, path, id)
+		}, config{}, serviceOptions{}, path, id)
 	}()
 	stop := sync.OnceFunc(func() {
 		cancel()
@@ -556,7 +556,7 @@ func checkKnownRobotAfterRestart(t *testing.T, brokerURL, serviceID, robotRegist
 	}()
 	go func() {
 		defer close(done)
-		runMQTT(ctx, config{MQTTURL: brokerURL, RobotID: robotID}, serviceID, robotRegistryPath, &atomic.Bool{})
+		runMQTT(ctx, config{MQTTURL: brokerURL, RobotID: robotID}, serviceOptions{}, serviceID, robotRegistryPath, &atomic.Bool{})
 	}()
 	// No robot status, query, or dev_start is published after restart before this read.
 	replyToInitialVacuumRead(t, robot, commands, robotID)

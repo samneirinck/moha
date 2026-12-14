@@ -8,11 +8,7 @@ import (
 	"time"
 )
 
-const (
-	findRobotPress   = "PRESS"
-	findRobotSuffix  = "/find_robot/set"
-	robotTopicPrefix = "moha/mova/"
-)
+const robotTopicPrefix = "moha/mova/"
 
 var movaModelPattern = regexp.MustCompile(`^(mova|dreame)\.(vacuum|mower)\.[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$`)
 
@@ -32,19 +28,6 @@ func robotKindFromModel(model string) string {
 }
 
 func robotStateTopic(robotID, entity string) string { return robotTopicPrefix + robotID + "/" + entity }
-
-func findRobotCommandTopic(robotID string) string {
-	return robotTopicPrefix + robotID + findRobotSuffix
-}
-
-func findRobotTarget(topic string, payload []byte, retained bool) string {
-	rest, prefix := strings.CutPrefix(topic, robotTopicPrefix)
-	robotID, suffix := strings.CutSuffix(rest, findRobotSuffix)
-	if retained || !prefix || !suffix || !robotIDPattern.MatchString(robotID) || string(payload) != findRobotPress {
-		return ""
-	}
-	return robotID
-}
 
 type robotMessage struct {
 	robot           robotIdentity
@@ -138,7 +121,7 @@ func (t robotMessage) stateUpdates(unknown *unknownLog) []publication {
 			unknown.report(t, "invalid property", propertyKey{}, 0)
 			continue
 		}
-		if field.RobotID != "" && string(field.RobotID) != t.robot.robotID || field.Code != nil && *field.Code != 0 {
+		if !field.isChangeFor(t.robot.robotID) {
 			continue
 		}
 		if t.robot.isVacuum() {

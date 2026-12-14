@@ -18,6 +18,7 @@ const liveMapInput = `{"req_type":1,"frame_type":"I","force_type":1}`
 type liveMapState struct {
 	pose            robotmap.Pose
 	poseAt          time.Time
+	poseClearedAt   time.Time
 	refAt           time.Time
 	slot            string
 	file            os.FileInfo
@@ -33,6 +34,24 @@ func (s *savedMapWatcher) liveFor(robotID string) *liveMapState {
 		s.live[robotID] = &liveMapState{}
 	}
 	return s.live[robotID]
+}
+
+// beginPoll schedules at most one poll at a time and prefers recent pushes.
+func (l *liveMapState) beginPoll(now time.Time) bool {
+	if l == nil || !l.active || l.polling || now.Sub(l.lastPoll) < liveMapPollInterval {
+		return false
+	}
+	if l.current(now).Valid && now.Sub(l.poseAt) < liveMapPollInterval {
+		return false
+	}
+	l.lastPoll, l.polling = now, true
+	return true
+}
+
+// canApplyReply prevents a solicited reply from replacing a newer pose or upload reference.
+func (l *liveMapState) canApplyReply(requestStarted time.Time) bool {
+	return !l.poseAt.After(requestStarted) && !l.refAt.After(requestStarted) &&
+		!l.poseClearedAt.After(requestStarted)
 }
 
 func (l *liveMapState) current(now time.Time) robotmap.Pose {
@@ -95,7 +114,7 @@ func (s *savedMapWatcher) observeMapPush(traffic robotMessage, now time.Time) {
 	}
 	for _, raw := range fields {
 		var entry robotPropertyValue
-		if json.Unmarshal(raw, &entry) != nil || entry.SIID != 6 || entry.RobotID != "" && string(entry.RobotID) != traffic.robot.robotID || entry.Code != nil && *entry.Code != 0 {
+		if json.Unmarshal(raw, &entry) != nil || entry.SIID != 6 || !entry.isChangeFor(traffic.robot.robotID) {
 			continue
 		}
 		s.observeMapField(traffic.robot.robotID, entry.PIID, entry.Value, now)
@@ -140,7 +159,7 @@ type actionMapField struct {
 	Value json.RawMessage `json:"value"`
 }
 
-func (s *savedMapWatcher) observeVacuumState(robot robotIdentity, update publication) {
+func (s *savedMapWatcher) observeVacuumState(robot robotIdentity, update publication, now time.Time) {
 	if s.dir == "" || !robot.profile().maps || update.topic != robotStateTopic(robot.robotID, "vacuum") {
 		return
 	}
@@ -149,6 +168,7 @@ func (s *savedMapWatcher) observeVacuumState(robot robotIdentity, update publica
 	if update.payload == `{"state":"docked"}` {
 		l.pose = robotmap.Pose{}
 		l.poseAt = time.Time{}
+		l.poseClearedAt = now
 		l.slot = ""
 	}
 }

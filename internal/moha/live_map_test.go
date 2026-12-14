@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"moha/internal/robotmap"
 )
 
 func TestWatcherPublishesAndExpiresLivePosition(t *testing.T) {
@@ -60,6 +62,39 @@ func TestWatcherPublishesAndExpiresLivePosition(t *testing.T) {
 	}
 	if points := getEntities(w.refreshValetudoPose(r.robotID, now.Add(liveMapPoseTTL))); len(points) != 0 {
 		t.Fatal("stale pose still visible")
+	}
+}
+
+func TestLiveMapPollingWaitsForPushesAndInFlightRequests(t *testing.T) {
+	now := time.Now()
+	live := liveMapState{}
+	if live.beginPoll(now) {
+		t.Fatal("polled while idle")
+	}
+	live.active = true
+	live.pose, live.poseAt = robotmap.Pose{Valid: true}, now
+	if live.beginPoll(now) {
+		t.Fatal("polled with a recent pose push")
+	}
+	now = now.Add(liveMapPollInterval)
+	if !live.beginPoll(now) || live.beginPoll(now.Add(liveMapPollInterval)) {
+		t.Fatal("expected exactly one poll while a request is in flight")
+	}
+	live.polling = false
+	if live.beginPoll(now.Add(time.Second)) {
+		t.Fatal("polled before cooldown elapsed")
+	}
+}
+
+func TestLiveMapRejectsReplyOlderThanDockedState(t *testing.T) {
+	now := time.Now()
+	robot := robotIdentity{robotID: "123", model: v50Model, kind: "vacuum"}
+	watcher := savedMapWatcher{dir: t.TempDir()}
+	live := watcher.liveFor(robot.robotID)
+	docked := publication{robotStateTopic(robot.robotID, "vacuum"), `{"state":"docked"}`, true}
+	watcher.observeVacuumState(robot, docked, now.Add(time.Second))
+	if live.canApplyReply(now) || !live.canApplyReply(now.Add(2*time.Second)) {
+		t.Fatal("dock transition should invalidate older replies but allow new requests")
 	}
 }
 

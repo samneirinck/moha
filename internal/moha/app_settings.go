@@ -234,7 +234,7 @@ func appSettingValue(s appSetting, robotID string, raw json.RawMessage, level in
 	}
 	values := make(map[propertyKey]json.RawMessage)
 	for _, f := range fields {
-		if f.Code != nil && *f.Code == 0 && (f.RobotID == "" || string(f.RobotID) == robotID) {
+		if f.isReadSuccessFor(robotID) {
 			values[f.propertyKey] = f.Value
 		}
 	}

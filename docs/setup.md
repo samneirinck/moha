@@ -23,7 +23,7 @@ Use one broker for the robot, Moha and Home Assistant. Enable MQTT discovery in 
 ## Run Moha
 
 ```sh
-MQTT_URL=mqtt://broker.local:1883 go run ./cmd/moha
+MQTT_URL=mqtt://broker.local:1883 go run ./cmd/moha serve
 ```
 
 Use the same listener as Home Assistant. Without `MQTT_URL`, Moha uses the saved URL or `mqtt://localhost:1883`.

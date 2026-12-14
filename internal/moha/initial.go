@@ -18,6 +18,35 @@ type startupPropertyRead struct {
 	updates []publication
 }
 
+// startupReads tracks which state topics received newer updates while a
+// startup snapshot was in flight. A nil entry marks a completed read.
+type startupReads map[string]map[string]bool
+
+func (reads startupReads) begin(robot robotIdentity) bool {
+	if _, attempted := reads[robot.robotID]; attempted || !robot.isVacuum() {
+		return false
+	}
+	reads[robot.robotID] = make(map[string]bool)
+	return true
+}
+
+func (reads startupReads) recordUpdate(robotID, topic string) {
+	if newer := reads[robotID]; newer != nil {
+		newer[topic] = true
+	}
+}
+
+func (reads startupReads) finish(read startupPropertyRead) []publication {
+	newer, attempted := reads[read.robotID]
+	if !attempted || newer == nil {
+		return nil
+	}
+	reads[read.robotID] = nil
+	return slices.DeleteFunc(read.updates, func(update publication) bool {
+		return newer[update.topic]
+	})
+}
+
 func readStartupProperties(ctx context.Context, cfg config, robot robotIdentity, results chan<- startupPropertyRead) {
 	timer := time.NewTimer(startupReadDelay)
 	defer timer.Stop()
@@ -32,7 +61,7 @@ func readStartupProperties(ctx context.Context, cfg config, robot robotIdentity,
 		result, err := readMOVAProperties(requestCtx, cfg, batch)
 		cancel()
 		if err != nil && ctx.Err() == nil {
-			slog.Warn("initial vacuum property read incomplete", "device_id", robot.robotID, "error", err)
+			slog.Warn("startup property read incomplete", "device_id", robot.robotID, "error", err)
 		}
 		updates = append(updates, propertyReadStateUpdates(robot, result)...)
 		if len(result) == 0 || ctx.Err() != nil {
@@ -69,8 +98,7 @@ func propertyReadStateUpdates(robot robotIdentity, result json.RawMessage) []pub
 	var updates []publication
 	for _, raw := range rawItems {
 		var item robotPropertyValue
-		if json.Unmarshal(raw, &item) != nil || item.Code == nil || *item.Code != 0 || item.Value == nil ||
-			(item.RobotID != "" && item.RobotID != json.Number(robot.robotID)) {
+		if json.Unmarshal(raw, &item) != nil || !item.isReadSuccessFor(robot.robotID) || item.Value == nil {
 			continue
 		}
 		if update, ok := robot.propertyUpdate(item.propertyKey, item.Value); ok {

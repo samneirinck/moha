@@ -1,7 +1,6 @@
 package moha
 
 import (
-	"encoding/json"
 	"io"
 	"reflect"
 	"strings"
@@ -47,25 +46,6 @@ func TestParseCLICommand(t *testing.T) {
 		cmd, err := parseCLICommand(tc.args)
 		if (err == nil) != tc.ok || (cmd != nil) != tc.ok {
 			t.Errorf("parseCLICommand(%v): command present=%t, err=%v", tc.args, cmd != nil, err)
-		}
-	}
-}
-
-func TestCheckActionResult(t *testing.T) {
-	for result, ok := range map[string]bool{`{"code":0}`: true, `{"code":-1}`: false, `{}`: false, `null`: false} {
-		if err := checkActionResult(json.RawMessage(result)); (err == nil) != ok {
-			t.Errorf("checkActionResult(%s) = %v", result, err)
-		}
-	}
-}
-
-func TestCheckPropertyResults(t *testing.T) {
-	for result, ok := range map[string]bool{
-		`[{"code":0},{"code":0}]`: true, `[{"code":0},{"code":-1}]`: false,
-		`[{"code":0},{}]`: false, `[{"code":0}]`: false, `null`: false,
-	} {
-		if err := checkPropertyResults(json.RawMessage(result), 2); (err == nil) != ok {
-			t.Errorf("checkPropertyResults(%s, 2) = %v", result, err)
 		}
 	}
 }

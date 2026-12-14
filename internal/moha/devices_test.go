@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRobotRegistry(t *testing.T) {
@@ -18,7 +19,7 @@ func TestRobotRegistry(t *testing.T) {
 	vacuum := robotIdentity{robotID: "123", model: "mova.vacuum.r2582a", kind: "vacuum", firmware: "4.3.9"}
 	mower := robotIdentity{robotID: "456", model: "mova.mower.g2529b", kind: "mower"}
 	for _, robot := range []robotIdentity{vacuum, mower} {
-		if err := r.remember(robot); err != nil {
+		if err := r.remember(robot, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -44,5 +45,43 @@ func TestRobotRegistry(t *testing.T) {
 	broken, err := loadRobotRegistry(path, endpoint)
 	if err == nil || len(broken.robots) != 0 {
 		t.Fatalf("malformed registry: %+v, %v", broken, err)
+	}
+}
+
+func TestRobotRegistryRetriesFailedSaveOnLaterTraffic(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "devices.json")
+	const endpoint = "tcp://broker:1883"
+	registry, err := loadRobotRegistry(path, endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A directory at the destination makes atomic replacement fail.
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	robot := robotIdentity{robotID: "123", model: v50Model, kind: "vacuum"}
+	if err := registry.remember(robot, now); err == nil {
+		t.Fatal("expected registry write to fail")
+	}
+	if registry.robots[robot.robotID] != robot {
+		t.Fatal("failed save discarded the in-memory identity")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.remember(robot, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("expected save to back off; stat: %v", err)
+	}
+	if err := registry.remember(robot, now.Add(registrySaveRetryDelay)); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := loadRobotRegistry(path, endpoint)
+	if err != nil || restored.robots[robot.robotID] != robot {
+		t.Fatalf("retry did not persist the identity: %+v, %v", restored, err)
 	}
 }

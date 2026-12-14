@@ -46,7 +46,7 @@ func callMOVA[T any](ctx context.Context, cfg config, method string, params T) (
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	// Use a separate MQTT identity so the CLI never takes over the service session.
+	// Give each one-shot request its own MQTT identity so it cannot take over the service session.
 	opts := connection.ClientOptions("moha-cli-" + rand.Text()[:14]).
 		SetConnectionLostHandler(func(_ mqtt.Client, err error) { cancel(err) })
 	client := mqtt.NewClient(opts)

@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"moha/internal/capture"
 )
 
 // Only the MQTT session loop writes this cache. Never retain raw topics,
@@ -65,7 +67,7 @@ func (l *unknownLog) report(t robotMessage, reason string, key propertyKey, eiid
 
 // Inspect once per incoming robot message. Capture the full envelope only
 // once, even if several properties in it are unsupported.
-func (l *unknownLog) inspect(topic string, payload []byte, retained bool, robots map[string]robotIdentity, capture *robotCapture) (robotMessage, []publication, bool) {
+func (l *unknownLog) inspect(topic string, payload []byte, retained bool, robots map[string]robotIdentity, recorder *capture.Recorder) (robotMessage, []publication, bool) {
 	if retained || !(strings.HasPrefix(topic, "/pair/") || strings.HasPrefix(topic, "/query/") || strings.HasPrefix(topic, "/status/")) {
 		return robotMessage{}, nil, false
 	}
@@ -81,7 +83,7 @@ func (l *unknownLog) inspect(topic string, payload []byte, retained bool, robots
 	default:
 		updates = t.stateUpdates(l)
 	}
-	capture.record(topic, payload, l.reason)
+	recorder.Record(topic, payload, l.reason)
 	return t, updates, ok
 }
 

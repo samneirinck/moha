@@ -18,6 +18,7 @@
 - `internal/moha`: CLI, HTTP setup, robot profiles and commands, MQTT session orchestration, and Home Assistant publishing.
 - `internal/broker`: MQTT URL and TLS validation, client options, and operation timeouts. It knows nothing about robots.
 - `internal/robotmap`: saved and live map decoding, room names, pose projection, and PNG/Valetudo rendering. The service owns uploads, watches files, and publishes output over MQTT.
+- `internal/capture`: bounded, asynchronous writing of private robot-message captures. The service decides which messages are unhandled.
 - `internal/jsonvalue`: shared decoding for robot fields that can arrive as either numbers or strings.
 
 ## Add a robot or feature
@@ -31,9 +32,9 @@
 
 ```sh
 go test ./...
-go test -race -tags=integration -run '^TestMQTTIntegration$' -count=1 -timeout=3m ./internal/moha
+go test -race -tags=integration -run 'Integration$' -count=1 -timeout=3m ./internal/moha
 ```
 
-The integration test uses Docker or `MOHA_TEST_MQTT_URL`. **Use an isolated broker** because tests publish retained messages and robot commands.
+The integration tests use Docker or `MOHA_TEST_MQTT_URL`. **Use an isolated broker** because tests publish retained messages and robot commands.
 
 The [fake V50](../internal/moha/fake_robot_test.go) handles reads, writes and cleaning state changes. The fake mower sends status and rejects commands.

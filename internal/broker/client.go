@@ -15,7 +15,7 @@ func (s Settings) ClientOptions(clientID string) *mqtt.ClientOptions {
 		SetClientID(clientID).
 		SetUsername(s.username).
 		SetPassword(s.password).
-		SetTLSConfig(s.tlsConfig).
+		SetTLSConfig(s.tlsConfig.Clone()).
 		SetProtocolVersion(4). // MQTT 3.1.1
 		SetAutoReconnect(false).
 		SetConnectTimeout(3 * time.Second).
@@ -24,9 +24,11 @@ func (s Settings) ClientOptions(clientID string) *mqtt.ClientOptions {
 		SetPingTimeout(5 * time.Second)
 }
 
+const operationTimeout = 3 * time.Second
+
 // Wait waits for a broker operation, context cancellation, or the operation timeout.
 func Wait(ctx context.Context, token mqtt.Token) error {
-	timer := time.NewTimer(3 * time.Second)
+	timer := time.NewTimer(operationTimeout)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():

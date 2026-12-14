@@ -51,7 +51,7 @@ func cleaningModeWrite(robotID string, result json.RawMessage, bits int) (uint32
 	var group uint32
 	var haveGroup, idle, manual, notCustom bool
 	for _, field := range fields {
-		if field.Code == nil || *field.Code != 0 || field.RobotID != "" && string(field.RobotID) != robotID {
+		if !field.isReadSuccessFor(robotID) {
 			continue
 		}
 		switch field.propertyKey {

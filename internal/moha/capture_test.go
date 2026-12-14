@@ -7,13 +7,16 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"moha/internal/capture"
 )
 
 func TestRobotCapture(t *testing.T) {
 	for _, mode := range []string{"", "unknown", "all", "off"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
-			c, err := startCapture(dir, mode)
+			c, err := capture.Open(dir, mode)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -33,7 +36,7 @@ func TestRobotCapture(t *testing.T) {
 			l.inspect(volumeCommandTopic("123"), mixed, false, nil, c)
 			bad := []byte{0xff, '\n', '{'}
 			l.inspect(topic, bad, false, nil, c)
-			c.close()
+			c.Close()
 			if bytes.Contains(logs.Bytes(), []byte("private")) {
 				t.Fatal("sensitive data in service logs")
 			}
@@ -67,7 +70,13 @@ func TestRobotCapture(t *testing.T) {
 				t.Fatalf("got %d lines, want %d", len(lines), want)
 			}
 			for i, line := range lines {
-				var record capturedMessage
+				var record struct {
+					Time    time.Time       `json:"time"`
+					Topic   string          `json:"topic"`
+					Reason  string          `json:"reason"`
+					Payload json.RawMessage `json:"payload"`
+					Binary  []byte          `json:"payload_base64"`
+				}
 				if json.Unmarshal(line, &record) != nil || record.Topic != topic || record.Time.IsZero() {
 					t.Fatalf("bad record %d", i)
 				}
@@ -87,21 +96,5 @@ func TestRobotCapture(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestCaptureLimit(t *testing.T) {
-	f, err := os.CreateTemp(t.TempDir(), "limit")
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := &robotCapture{queue: make(chan capturedMessage, 2), done: make(chan struct{})}
-	c.record("/status/123", []byte(`{}`), "test")
-	c.record("/status/123", bytes.Repeat([]byte("x"), 512), "test")
-	go c.write(f, 256)
-	c.close()
-	data, err := os.ReadFile(f.Name())
-	if err != nil || !json.Valid(data) || len(data) > 256 || !bytes.HasSuffix(data, []byte("\n")) {
-		t.Fatal("expected one complete line")
 	}
 }

@@ -24,7 +24,7 @@ func TestConfiguredMQTTStartsWhileHTTPIsStarting(t *testing.T) {
 			// Hold HTTP startup until shutdown; MQTT must not wait for it.
 			<-ctx.Done()
 			return nil, ctx.Err()
-		}, config{MQTTURL: "mqtt://" + broker.Addr().String()}, "", "test")
+		}, config{MQTTURL: "mqtt://" + broker.Addr().String()}, serviceOptions{}, "", "test")
 	}()
 	t.Cleanup(func() {
 		cancel()

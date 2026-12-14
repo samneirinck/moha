@@ -11,7 +11,18 @@ import (
 	"path/filepath"
 	"regexp"
 	"time"
+
+	"moha/internal/capture"
 )
+
+// serviceOptions holds runtime dependencies that are never saved in config.json.
+type serviceOptions struct {
+	capture            *capture.Recorder
+	uploads            *uploadService
+	savedMapDir        string
+	valetudoMap        bool
+	publishSavedMapPNG bool
+}
 
 // runService loads settings and runs the HTTP server and MQTT bridge.
 func runService(ctx context.Context) error {
@@ -27,16 +38,17 @@ func runService(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	uploadDir := filepath.Join(filepath.Dir(path), "uploads")
-	cfg.uploads, err = newUploadService(os.Getenv("MOVA_UPLOAD_BASE_URL"), uploadDir)
-	cfg.valetudoMap = os.Getenv("MOVA_PUBLISH_VALETUDO_MAP") == "1"
-	cfg.publishSavedMapPNG = os.Getenv("MOVA_PUBLISH_MAP") == "1"
-	cfg.savedMapDir = uploadDir
+	options := serviceOptions{
+		savedMapDir:        filepath.Join(filepath.Dir(path), "uploads"),
+		valetudoMap:        os.Getenv("MOVA_PUBLISH_VALETUDO_MAP") == "1",
+		publishSavedMapPNG: os.Getenv("MOVA_PUBLISH_MAP") == "1",
+	}
+	options.uploads, err = newUploadService(os.Getenv("MOVA_UPLOAD_BASE_URL"), options.savedMapDir)
 	if err != nil {
 		return err
 	}
 	captureMode := os.Getenv("MOHA_CAPTURE")
-	cfg.capture, err = startCapture(filepath.Dir(path), captureMode)
+	options.capture, err = capture.Open(filepath.Dir(path), captureMode)
 	if err != nil {
 		if captureMode != "" {
 			return err
@@ -44,14 +56,14 @@ func runService(ctx context.Context) error {
 		// Read-only deployments should still be able to run the bridge.
 		slog.Warn("robot capture unavailable", "error", err)
 	}
-	defer cfg.capture.close()
+	defer options.capture.Close()
 	addr := envOr("HTTP_ADDR", ":8080")
 	return serveHTTPAndMQTT(ctx, func(ctx context.Context) (net.Listener, error) {
 		return (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
-	}, cfg, path, bridgeID)
+	}, cfg, options, path, bridgeID)
 }
 
-func serveHTTPAndMQTT(ctx context.Context, listen func(context.Context) (net.Listener, error), cfg config, path, bridgeID string) error {
+func serveHTTPAndMQTT(ctx context.Context, listen func(context.Context) (net.Listener, error), cfg config, options serviceOptions, path, bridgeID string) error {
 	app := &webApp{configPath: path, ready: make(chan config, 1), configured: cfg.MQTTURL != ""}
 
 	ctx, cancel := context.WithCancel(ctx)
@@ -64,24 +76,19 @@ func serveHTTPAndMQTT(ctx context.Context, listen func(context.Context) (net.Lis
 			// Only first-run setup needs to wait for settings from HTTP.
 			select {
 			case mqttConfig = <-app.ready:
-				// Web setup supplies broker settings only; keep any startup default.
-				mqttConfig.RobotID = cfg.RobotID
-				mqttConfig.capture = cfg.capture
-				mqttConfig.uploads = cfg.uploads
-				mqttConfig.savedMapDir = cfg.savedMapDir
-				mqttConfig.valetudoMap = cfg.valetudoMap
-				mqttConfig.publishSavedMapPNG = cfg.publishSavedMapPNG
+				// Web setup supplies broker settings only; keep the robot ID seed.
+				mqttConfig = mqttConfig.forRobot(cfg.RobotID)
 			case <-ctx.Done():
 				return
 			}
 		}
-		runMQTT(ctx, mqttConfig, bridgeID, path+".devices.json", &app.online)
+		runMQTT(ctx, mqttConfig, options, bridgeID, path+".devices.json", &app.online)
 	}()
 
 	handler := app.handler()
-	if cfg.uploads != nil {
+	if options.uploads != nil {
 		mux := http.NewServeMux()
-		mux.Handle("/uploads/{token}", cfg.uploads)
+		mux.Handle("/uploads/{token}", options.uploads)
 		mux.Handle("/", handler)
 		handler = mux
 	}
