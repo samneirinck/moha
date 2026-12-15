@@ -3,12 +3,13 @@ package moha
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
 
 	"moha/internal/robotmap"
 )
 
-func TestValetudoDiscoveryUsesVacuumBase(t *testing.T) {
+func TestValetudoDiscoveryUsesCameraCompatibleBase(t *testing.T) {
 	robot := robotIdentity{robotID: "123", model: v50Model, kind: "vacuum"}
 	for _, msg := range homeAssistantDiscovery(robot, "moha/ha/availability", true) {
 		if msg.topic != "homeassistant/vacuum/moha_mova_123/vacuum/config" {
@@ -24,12 +25,27 @@ func TestValetudoDiscoveryUsesVacuumBase(t *testing.T) {
 		if err := json.Unmarshal([]byte(msg.payload), &cfg); err != nil {
 			t.Fatal(err)
 		}
-		if cfg.State != "moha/mova/123/vacuum" || len(cfg.Availability) != 2 || cfg.Availability[0].Topic != "moha/mova/123/$state" || cfg.Availability[1].Topic != "moha/ha/availability" || cfg.Mode != "all" || cfg.Command != vacuumCommandTopic(robot.robotID) || cfg.Device["sw_version"] != "Valetudo-compatible map adapter (Moha)" || cfg.Device["manufacturer"] != "MOVA" {
+		if cfg.State != "moha/mova/123/vacuum" || len(cfg.Availability) != 2 || cfg.Availability[0].Topic != "moha-map/123/$state" || cfg.Availability[1].Topic != "moha/ha/availability" || cfg.Mode != "all" || cfg.Command != vacuumCommandTopic(robot.robotID) || cfg.Device["sw_version"] != "Valetudo-compatible map adapter (Moha)" || cfg.Device["manufacturer"] != "MOVA" {
 			t.Fatalf("bad discovery: %+v", cfg)
 		}
 		return
 	}
 	t.Fatal("vacuum not discovered")
+}
+
+func TestValetudoDiscoveryClearsLegacyRetainedTopics(t *testing.T) {
+	robot := robotIdentity{robotID: "123", model: v50Model, kind: "vacuum"}
+	messages := homeAssistantDiscovery(robot, "moha/ha/availability", true)
+	for _, want := range []publication{
+		{"moha/mova/123/$state", "", true},
+		{"moha/mova/123/MapData/segments", "", true},
+		{"moha/mova/123/MapData/map-data", "", true},
+		{"moha-map/123/$state", "ready", true},
+	} {
+		if !slices.Contains(messages, want) {
+			t.Errorf("missing retained publication for %s", want.topic)
+		}
+	}
 }
 
 func TestValetudoSavedMapLocalSample(t *testing.T) {

@@ -40,7 +40,7 @@ func runService(ctx context.Context) error {
 	}
 	options := serviceOptions{
 		savedMapDir:        filepath.Join(filepath.Dir(path), "uploads"),
-		valetudoMap:        os.Getenv("MOVA_PUBLISH_VALETUDO_MAP") == "1",
+		valetudoMap:        envOr("MOVA_PUBLISH_VALETUDO_MAP", "1") == "1",
 		publishSavedMapPNG: os.Getenv("MOVA_PUBLISH_MAP") == "1",
 	}
 	options.uploads, err = newUploadService(os.Getenv("MOVA_UPLOAD_BASE_URL"), options.savedMapDir)

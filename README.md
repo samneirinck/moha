@@ -25,7 +25,7 @@ Moha connects MOVA and Dreame robots to Home Assistant through a local MQTT brok
 
 3. Open **Settings → Devices & services → MQTT** in Home Assistant. Each robot appears as a separate device after Moha receives its first message.
 
-**Privacy:** Moha saves unhandled robot messages locally by default. These files can contain sensitive data. Set `MOHA_CAPTURE=off` to disable [message capture](docs/capture.md).
+**Privacy:** Moha saves unhandled robot messages locally by default; set `MOHA_CAPTURE=off` to disable [capture](docs/capture.md). If a supported robot has a saved map, Moha also publishes it as retained MQTT data by default; set `MOVA_PUBLISH_VALETUDO_MAP=0` to disable that [map publishing](docs/maps.md).
 
 ## Learn more
 

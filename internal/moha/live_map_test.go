@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +26,9 @@ func TestWatcherPublishesAndExpiresLivePosition(t *testing.T) {
 	if len(pubs) != 4 || pubs[0].payload != "" || pubs[1].payload != "" {
 		t.Fatal("old PNG should be cleared in Valetudo-only mode")
 	}
+	if pubs[2].topic != "moha-map/123/MapData/segments" || pubs[3].topic != "moha-map/123/MapData/map-data" {
+		t.Fatal("segments and map must use the same camera base")
+	}
 	now := time.Now()
 	// Live V50 P frames can omit the entire pixel grid and name the saved map
 	// only in curid. Modeling this as an I frame hid the regression.
@@ -39,7 +41,7 @@ func TestWatcherPublishesAndExpiresLivePosition(t *testing.T) {
 	}
 	getEntities := func(pubs []publication) []robotPoint {
 		t.Helper()
-		if len(pubs) != 1 || !strings.HasSuffix(pubs[0].topic, "/MapData/map-data") {
+		if len(pubs) != 1 || pubs[0].topic != "moha-map/123/MapData/map-data" {
 			t.Fatalf("unexpected publications: %d", len(pubs))
 		}
 		z, err := zlib.NewReader(bytes.NewBufferString(pubs[0].payload))

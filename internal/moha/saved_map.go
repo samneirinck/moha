@@ -158,7 +158,7 @@ func (s *savedMapWatcher) refreshValetudoPose(robotID string, now time.Time) []p
 	}
 	c.lastPose = pose
 	s.cached[robotID] = c
-	return []publication{{robotStateTopic(robotID, "MapData/map-data"), string(payload), true}}
+	return []publication{valetudoMapPublication(robotID, payload)}
 }
 
 func readSavedMapFile(path string, info os.FileInfo) ([]byte, error) {

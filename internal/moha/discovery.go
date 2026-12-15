@@ -41,6 +41,7 @@ func homeAssistantDiscovery(robot robotIdentity, availability string, valetudo b
 	profile := robot.profile()
 	valetudo = valetudo && profile.maps
 	if valetudo {
+		messages = append(messages, legacyValetudoClear(robotID)...)
 		messages = append(messages, publication{valetudoStateTopic(robotID), "ready", true})
 	}
 	deviceInfo := homeAssistantDeviceInfo(robot, valetudo)
