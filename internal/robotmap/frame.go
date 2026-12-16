@@ -32,6 +32,9 @@ type Frame struct {
 	pixels                    []byte
 	layout                    byte
 	roomNames                 map[int]string
+	materials                 map[int]string
+	shapes                    []mapShape
+	live                      LiveMap
 }
 
 // The v108 map format is base64 + zlib, a 27-byte header, the pixel grid, and a
@@ -63,6 +66,10 @@ func decodeMapFrame(encoded string, saved bool) (Frame, error) {
 	}
 	u16 := func(i int) int { return int(binary.LittleEndian.Uint16(header[i : i+2])) }
 	f.id, f.gridMM, f.width, f.height = u16(0), u16(17), u16(19), u16(21)
+	if !saved {
+		f.live.trailFrame.stream = uint16(f.id)
+		f.live.trailFrame.sequence = uint16(u16(2))
+	}
 	s16 := func(i int) int { return int(int16(u16(i))) }
 	f.left, f.top = s16(23), s16(25)
 	f.pose = Pose{MapID: f.id, X: s16(5), Y: s16(7), Heading: s16(9), Valid: true}
@@ -109,6 +116,10 @@ func decodeMapFrame(encoded string, saved bool) (Frame, error) {
 		}
 		if saved {
 			f.roomNames = mapRoomNames(meta["seg_inf"])
+			f.materials = roomMaterials(meta["seg_inf"])
+			f.shapes = savedShapes(meta)
+		} else {
+			readLiveOverlays(&f.live, meta)
 		}
 		if string(meta["fsm"]) == "1" {
 			f.layout = 'B'
@@ -166,10 +177,11 @@ func DecodeActiveSavedMap(raw []byte) (frame Frame, rotation int, err error) {
 	return frame, 0, errors.New("active saved map not found or not decodable")
 }
 
-// DecodeLivePose extracts the robot position from a live I or P frame.
-func DecodeLivePose(encoded string) (Pose, error) {
+// DecodeLiveMap extracts position and overlays from a live I or P frame.
+func DecodeLiveMap(encoded string) (LiveMap, error) {
 	frame, err := decodeMapFrame(encoded, false)
-	return frame.pose, err
+	frame.live.Pose = frame.pose
+	return frame.live, err
 }
 
 func mapRoomNames(raw json.RawMessage) map[int]string {

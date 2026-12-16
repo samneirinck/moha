@@ -37,4 +37,13 @@ go test -race -tags=integration -run 'Integration$' -count=1 -timeout=3m ./inter
 
 The integration tests use Docker or `MOHA_TEST_MQTT_URL`. **Use an isolated broker** because tests publish retained messages and robot commands.
 
+CI also renders synthetic Moha maps with the same parser version as MQTT Vacuum Camera. This catches renderer failures (such as a valid docked map falling back to a gray image) without needing Home Assistant or private maps. To reproduce locally in a Python 3.14 virtual environment:
+
+```sh
+python -m pip install -r internal/moha/testdata/camera-render-requirements.txt
+MOHA_TEST_CAMERA_PYTHON=python go test -run '^TestValetudoCameraRenderContract$' -count=1 ./internal/moha
+```
+
+Update the parser pin when testing against a newer MQTT Vacuum Camera release.
+
 The [fake V50](../internal/moha/fake_robot_test.go) handles reads, writes and cleaning state changes. The fake mower sends status and rejects commands.

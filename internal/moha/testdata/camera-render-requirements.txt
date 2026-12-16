@@ -1,0 +1,2 @@
+# Matches MQTT Vacuum Camera 2026.12.0's manifest.
+valetudo_map_parser==0.3.7

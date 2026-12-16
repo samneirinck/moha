@@ -170,6 +170,13 @@ func mqttSession(ctx context.Context, client mqtt.Client, lost <-chan error, cfg
 		return vacuumStates[robotID]
 	}
 	publishTelemetry := func(robot robotIdentity, update publication) error {
+		if options.valetudoMap && robot.profile().maps {
+			if cameraUpdate, ok := valetudoTelemetry(robot.robotID, update); ok {
+				if err := publish(ctx, client, cameraUpdate); err != nil {
+					return err
+				}
+			}
+		}
 		if robot.profile().vacuumEntityControls {
 			state := stateFor(robot.robotID)
 			if state.observe(robot.robotID, update) {

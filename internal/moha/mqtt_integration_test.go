@@ -4,6 +4,7 @@ package moha
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -101,6 +102,57 @@ func TestMQTTIntegration(t *testing.T) {
 	stop()
 	checkAvailability(t, brokerURL, id, "offline")
 	checkKnownRobotAfterRestart(t, brokerURL, id, path+".devices.json", robotID)
+}
+
+func TestValetudoOverlaysIntegration(t *testing.T) {
+	brokerURL := integrationBroker(t, "MOHA_TEST_MQTT_URL")
+	bridgeID := "map-it-" + strings.ToLower(rand.Text()[:12])
+	robotID := strconv.FormatInt(time.Now().UnixNano(), 10)
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, robotID), 0700); err != nil {
+		t.Fatal(err)
+	}
+	blob := frameFixture(t, 9, 3, 3, bytes.Repeat([]byte{1}, 9), `{"vw":{"rect":[[0,0,50,50]]}}`)
+	if err := os.WriteFile(filepath.Join(dir, robotID, "9"), []byte(`{"mapstr":[{"map":"`+blob+`"}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	observer := eventTestClient(t, brokerURL, "map-observer")
+	availability := make(chan mqtt.Message, 2)
+	batteries := make(chan mqtt.Message, 2)
+	frames := make(chan mqtt.Message, 2)
+	for topic, events := range map[string]chan mqtt.Message{
+		"moha/" + bridgeID + "/availability":                   availability,
+		"moha-map/" + robotID + "/BatteryStateAttribute/level": batteries,
+		"moha-map/" + robotID + "/MapData/map-data":            frames,
+	} {
+		waitMQTTToken(t, observer.Subscribe(topic, 1, func(_ mqtt.Client, msg mqtt.Message) { events <- msg }))
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runMQTT(ctx, config{MQTTURL: brokerURL}, serviceOptions{savedMapDir: dir, valetudoMap: true}, bridgeID, filepath.Join(dir, "devices.json"), &atomic.Bool{})
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	if got := string(awaitEvent(t, availability).Payload()); got != "online" {
+		t.Fatalf("bridge availability: %q", got)
+	}
+	connectFakeRobot(t, brokerURL, fakeV50(robotID))
+	if got := string(awaitEvent(t, batteries).Payload()); got != "82" {
+		t.Fatalf("camera battery: %q", got)
+	}
+	z, err := zlib.NewReader(bytes.NewReader(awaitEvent(t, frames).Payload()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer z.Close()
+	var frame struct{ Entities []struct{ Type string } }
+	if err := json.NewDecoder(z).Decode(&frame); err != nil {
+		t.Fatal(err)
+	}
+	if len(frame.Entities) != 1 || frame.Entities[0].Type != "no_go_area" {
+		t.Fatalf("camera did not receive the saved no-go zone: %+v", frame.Entities)
+	}
 }
 
 func TestPropertiesCLIIntegration(t *testing.T) {

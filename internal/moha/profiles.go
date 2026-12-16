@@ -11,6 +11,7 @@ type robotProfile struct {
 	maps                 bool // saved/live maps, uploads and map-dependent commands
 	speakerVolume        bool // 7.1, range 1–100
 	packedCleaningMode   bool // low two bits of 4.23
+	mopPadAttachment     bool // 4.53, zero means attached
 }
 
 var robotProfiles = map[string]robotProfile{
@@ -22,6 +23,7 @@ var robotProfiles = map[string]robotProfile{
 		maps:                 true,
 		speakerVolume:        true,
 		packedCleaningMode:   true,
+		mopPadAttachment:     true,
 	},
 }
 

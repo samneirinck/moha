@@ -17,8 +17,14 @@ func frameFixture(t *testing.T, id, width, height uint16, pixels []byte, tail st
 
 func frameFixtureOfType(t *testing.T, kind byte, id, width, height uint16, pixels []byte, tail string) string {
 	t.Helper()
+	return frameFixtureWithSequence(t, kind, id, 0, width, height, pixels, tail)
+}
+
+func frameFixtureWithSequence(t *testing.T, kind byte, id, sequence, width, height uint16, pixels []byte, tail string) string {
+	t.Helper()
 	var b [mapFrameHeader]byte
 	binary.LittleEndian.PutUint16(b[:2], id)
+	binary.LittleEndian.PutUint16(b[2:4], sequence)
 	b[4] = kind
 	binary.LittleEndian.PutUint16(b[17:19], 50)
 	binary.LittleEndian.PutUint16(b[19:21], width)

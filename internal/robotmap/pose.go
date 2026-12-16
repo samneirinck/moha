@@ -18,8 +18,17 @@ func projectMapPose(f Frame, rotation int, p Pose) (valetudoRobotPoint, bool) {
 	if !f.ContainsPose(p) {
 		return valetudoRobotPoint{}, false
 	}
+	point, _ := projectMapPoint(f, rotation, mapPoint{p.X, p.Y})
+	heading := ((90-p.Heading-rotation)%360 + 360) % 360
+	return valetudoRobotPoint{"PointMapEntity", "robot_position", point, map[string]int{"angle": heading}}, true
+}
+
+func projectMapPoint(f Frame, rotation int, p mapPoint) ([2]int, bool) {
 	w, h := f.width*f.gridMM, f.height*f.gridMM
-	x, y := p.X-f.left, p.Y-f.top
+	x, y := p.x-f.left, p.y-f.top
+	if w < 10 || h < 10 || x < 0 || y < 0 || x > w || y > h {
+		return [2]int{}, false
+	}
 	// Same rotation as rotatedPixel, using continuous millimeter coordinates
 	// before converting to Valetudo's top-left, integer-centimeter space.
 	var rx, ry, rw, rh int
@@ -33,9 +42,7 @@ func projectMapPose(f Frame, rotation int, p Pose) (valetudoRobotPoint, bool) {
 	default:
 		rx, ry, rw, rh = x, h-y, w, h
 	}
-	points := [2]int{min((rx+5)/10, rw/10-1), min((ry+5)/10, rh/10-1)}
-	heading := ((90-p.Heading-rotation)%360 + 360) % 360
-	return valetudoRobotPoint{"PointMapEntity", "robot_position", points, map[string]int{"angle": heading}}, true
+	return [2]int{min((rx+5)/10, rw/10-1), min((ry+5)/10, rh/10-1)}, true
 }
 
 // ContainsPose reports whether a valid pose belongs to this frame's grid.

@@ -165,13 +165,14 @@ func savedMapMD5(raw []byte) string {
 
 func (cmd *vacuumCommand) bindSpot(saved cachedSavedMap, state *vacuumEntityState, live *liveMapState, now time.Time) bool {
 	if saved.md5 == "" || state.State == nil || (*state.State != "idle" && *state.State != "paused") ||
-		live == nil || now.Sub(live.poseAt) > 8*time.Second {
+		live == nil || now.Sub(live.frameAt) > 8*time.Second {
 		return false
 	}
-	if !saved.frame.ContainsPose(live.pose) {
+	pose := live.frame.Pose
+	if !saved.frame.ContainsPose(pose) {
 		return false
 	}
-	cmd.mapMD5, cmd.pose = saved.md5, live.pose
+	cmd.mapMD5, cmd.pose = saved.md5, pose
 	return true
 }
 

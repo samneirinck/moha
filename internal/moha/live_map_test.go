@@ -12,7 +12,7 @@ import (
 	"moha/internal/robotmap"
 )
 
-func TestWatcherPublishesAndExpiresLivePosition(t *testing.T) {
+func TestWatcherPublishesAndExpiresLiveOverlays(t *testing.T) {
 	dir := t.TempDir()
 	r := robotIdentity{robotID: "123", model: v50Model, kind: "vacuum"}
 	if err := os.Mkdir(filepath.Join(dir, r.robotID), 0700); err != nil {
@@ -32,7 +32,7 @@ func TestWatcherPublishesAndExpiresLivePosition(t *testing.T) {
 	now := time.Now()
 	// Live V50 P frames can omit the entire pixel grid and name the saved map
 	// only in curid. Modeling this as an I frame hid the regression.
-	blob := frameFixtureOfType(t, 'P', 44, 0, 0, nil, `{"curid":"9","origin":[0,0],"fsm":1}`)
+	blob := frameFixtureOfType(t, 'P', 44, 0, 0, nil, `{"curid":"9","origin":[0,0],"fsm":1,"ai_obstacle":[["25","25"]],"tr":"l25,25L25,0"}`)
 	params, _ := json.Marshal([]map[string]any{{"siid": 6, "piid": 1, "did": r.robotID, "value": blob}})
 	w.observeMapPush(robotMessage{robot: r, method: "properties_changed", params: params}, now)
 	type robotPoint struct {
@@ -55,15 +55,25 @@ func TestWatcherPublishesAndExpiresLivePosition(t *testing.T) {
 		}
 		return result.Entities
 	}
-	points := getEntities(w.refreshValetudoPose(r.robotID, now))
-	if len(points) != 1 || points[0].Class != "PointMapEntity" || points[0].Type != "robot_position" {
-		t.Fatalf("missing robot: %+v", points)
+	points := getEntities(w.refreshValetudoLiveMap(r.robotID, now))
+	if len(points) != 3 || points[0].Type != "obstacle" || points[1].Type != "path" || points[2].Class != "PointMapEntity" || points[2].Type != "robot_position" {
+		t.Fatalf("missing live map overlays: %+v", points)
 	}
-	if len(w.refreshValetudoPose(r.robotID, now)) != 0 {
+	if len(w.refreshValetudoLiveMap(r.robotID, now)) != 0 {
 		t.Fatal("unchanged pose republished")
 	}
-	if points := getEntities(w.refreshValetudoPose(r.robotID, now.Add(liveMapPoseTTL))); len(points) != 0 {
-		t.Fatal("stale pose still visible")
+	if points := getEntities(w.refreshValetudoLiveMap(r.robotID, now.Add(liveMapTTL))); len(points) != 0 {
+		t.Fatal("stale overlays still visible")
+	}
+	next := frameFixtureOfType(t, 'P', 44, 0, 0, nil, `{"curid":"9"}`)
+	live := w.liveFor(r.robotID)
+	live.accept(next, now.Add(liveMapTTL+time.Second))
+	if points := getEntities(w.refreshValetudoLiveMap(r.robotID, now.Add(liveMapTTL+time.Second))); len(points) != 2 || points[0].Type != "path" {
+		t.Fatalf("fresh pose-only frame did not restore the run's trail: %+v", points)
+	}
+	w.observeVacuumState(r, publication{robotStateTopic(r.robotID, "vacuum"), `{"state":"docked"}`, true}, now.Add(liveMapTTL+2*time.Second))
+	if points := getEntities(w.refreshValetudoLiveMap(r.robotID, now.Add(liveMapTTL+2*time.Second))); len(points) != 0 {
+		t.Fatal("docking did not clear the live trail")
 	}
 }
 
@@ -74,7 +84,7 @@ func TestLiveMapPollingWaitsForPushesAndInFlightRequests(t *testing.T) {
 		t.Fatal("polled while idle")
 	}
 	live.active = true
-	live.pose, live.poseAt = robotmap.Pose{Valid: true}, now
+	live.frame.Pose, live.frameAt = robotmap.Pose{Valid: true}, now
 	if live.beginPoll(now) {
 		t.Fatal("polled with a recent pose push")
 	}

@@ -29,6 +29,8 @@ type valetudoLayer struct {
 		Area      int    `json:"area"`
 		SegmentID string `json:"segmentId,omitempty"`
 		Name      string `json:"name,omitempty"`
+		Active    int    `json:"active,omitempty"`
+		Material  string `json:"material,omitempty"`
 	} `json:"metaData"`
 	Dimensions struct {
 		X     valetudoAxis `json:"x"`
@@ -65,7 +67,8 @@ func (l *valetudoLayer) finish(pixelSize int) {
 }
 
 // EncodeValetudo renders a saved frame and optional pose as Valetudo map and segment payloads.
-func EncodeValetudo(f Frame, angle int, pose Pose) (payload, segments []byte, err error) {
+func EncodeValetudo(f Frame, angle int, live LiveMap) (payload, segments []byte, err error) {
+	live = live.ForFrame(f)
 	w, h := f.rotatedSize(angle)
 	px := f.gridMM / 10
 	// Leave out grids which cannot be expressed as integer centimeters or
@@ -107,6 +110,18 @@ func EncodeValetudo(f Frame, angle int, pose Pose) (payload, segments []byte, er
 							name = "Room " + id
 						}
 						layer.Meta.SegmentID, layer.Meta.Name = id, name
+						layer.Meta.Material = f.materials[int(cell)]
+						if angle == 90 || angle == 270 {
+							switch layer.Meta.Material {
+							case "wood_horizontal":
+								layer.Meta.Material = "wood_vertical"
+							case "wood_vertical":
+								layer.Meta.Material = "wood_horizontal"
+							}
+						}
+						if live.activeRooms[cell] {
+							layer.Meta.Active = 1
+						}
 						names[id] = name
 					}
 					layers[cell] = layer
@@ -130,8 +145,11 @@ func EncodeValetudo(f Frame, angle int, pose Pose) (payload, segments []byte, er
 	}
 	var buf bytes.Buffer
 	zw := zlib.NewWriter(&buf)
-	entities := make([]valetudoRobotPoint, 0, 1)
-	if point, ok := projectMapPose(f, angle, pose); ok {
+	entities := make([]any, 0, 1+len(f.shapes)+len(live.shapes))
+	entities = appendValetudoShapes(entities, f, angle, f.shapes)
+	entities = appendValetudoShapes(entities, f, angle, live.shapes)
+	entities = appendValetudoPaths(entities, f, angle, live.paths)
+	if point, ok := projectMapPose(f, angle, live.Pose); ok {
 		entities = append(entities, point)
 	}
 	m := map[string]any{"__class": "ValetudoMap", "size": map[string]int{"x": w * px, "y": h * px}, "pixelSize": px, "layers": active, "entities": entities,
@@ -145,4 +163,55 @@ func EncodeValetudo(f Frame, angle int, pose Pose) (payload, segments []byte, er
 	}
 	segments, err = json.Marshal(names)
 	return buf.Bytes(), segments, err
+}
+
+type valetudoShape struct {
+	Class  string            `json:"__class"`
+	Type   string            `json:"type"`
+	Points []int             `json:"points"`
+	Meta   map[string]string `json:"metaData"`
+}
+
+func appendValetudoPaths(out []any, f Frame, angle int, paths [][]mapPoint) []any {
+	for _, path := range paths {
+		points := make([]int, 0, 2*len(path))
+		flush := func() {
+			if len(points) >= 4 {
+				out = append(out, valetudoShape{"PathMapEntity", "path", points, map[string]string{}})
+			}
+			points = nil
+		}
+		for _, point := range path {
+			p, ok := projectMapPoint(f, angle, point)
+			if !ok {
+				flush()
+				continue
+			}
+			points = append(points, p[:]...)
+		}
+		flush()
+	}
+	return out
+}
+
+func appendValetudoShapes(out []any, f Frame, angle int, shapes []mapShape) []any {
+	for _, shape := range shapes {
+		points := make([]int, 0, 2*shape.count)
+		for _, point := range shape.points[:shape.count] {
+			p, ok := projectMapPoint(f, angle, point)
+			if !ok {
+				break
+			}
+			points = append(points, p[:]...)
+		}
+		if len(points) != 2*shape.count {
+			continue
+		}
+		meta := map[string]string{}
+		if shape.kind == "obstacle" {
+			meta["label"] = "Obstacle"
+		}
+		out = append(out, valetudoShape{shape.class, shape.kind, points, meta})
+	}
+	return out
 }

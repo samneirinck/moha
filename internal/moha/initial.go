@@ -11,6 +11,8 @@ import (
 
 var baseVacuumPropertyKeys = []propertyKey{{2, 1}, {2, 2}, {3, 1}, {3, 2}, {4, 7}, {4, 25}}
 
+var mopPadAttachmentKey = propertyKey{4, 53}
+
 const startupReadDelay = 4 * time.Second // Give the robot time to subscribe to /ctrl/ after connecting.
 
 type startupPropertyRead struct {
@@ -83,6 +85,9 @@ func startupPropertyKeys(robot robotIdentity) []propertyKey {
 	if profile.packedCleaningMode {
 		keys = append(keys, cleaningGroupKey)
 	}
+	if profile.mopPadAttachment {
+		keys = append(keys, mopPadAttachmentKey)
+	}
 	for _, setting := range profile.settings {
 		keys = append(keys, setting.property)
 	}
@@ -110,6 +115,13 @@ func propertyReadStateUpdates(robot robotIdentity, result json.RawMessage) []pub
 
 func (robot robotIdentity) propertyUpdate(key propertyKey, raw json.RawMessage) (publication, bool) {
 	profile := robot.profile()
+	if profile.mopPadAttachment && key == mopPadAttachmentKey {
+		var attachment *int
+		if json.Unmarshal(raw, &attachment) != nil || attachment == nil || *attachment < 0 {
+			return publication{}, false
+		}
+		return publication{robotStateTopic(robot.robotID, "mop_pad_attached"), strconv.FormatBool(*attachment == 0), true}, true
+	}
 	for _, setting := range profile.settings {
 		if key == setting.property {
 			label, ok := setting.value(raw)

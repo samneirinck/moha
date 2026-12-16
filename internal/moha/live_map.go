@@ -11,14 +11,17 @@ import (
 	"moha/internal/robotmap"
 )
 
-const liveMapPoseTTL = 25 * time.Second
+const liveMapTTL = 25 * time.Second
 const liveMapPollInterval = 10 * time.Second
 const liveMapInput = `{"req_type":1,"frame_type":"I","force_type":1}`
 
 type liveMapState struct {
-	pose            robotmap.Pose
-	poseAt          time.Time
-	poseClearedAt   time.Time
+	frame           robotmap.LiveMap
+	trail           robotmap.Trail
+	showTrail       bool
+	trailStopped    bool
+	frameAt         time.Time
+	liveClearedAt   time.Time
 	refAt           time.Time
 	slot            string
 	file            os.FileInfo
@@ -31,7 +34,7 @@ func (s *savedMapWatcher) liveFor(robotID string) *liveMapState {
 		s.live = make(map[string]*liveMapState)
 	}
 	if s.live[robotID] == nil {
-		s.live[robotID] = &liveMapState{}
+		s.live[robotID] = &liveMapState{showTrail: s.valetudo}
 	}
 	return s.live[robotID]
 }
@@ -41,7 +44,7 @@ func (l *liveMapState) beginPoll(now time.Time) bool {
 	if l == nil || !l.active || l.polling || now.Sub(l.lastPoll) < liveMapPollInterval {
 		return false
 	}
-	if l.current(now).Valid && now.Sub(l.poseAt) < liveMapPollInterval {
+	if l.current(now).Pose.Valid && now.Sub(l.frameAt) < liveMapPollInterval {
 		return false
 	}
 	l.lastPoll, l.polling = now, true
@@ -50,26 +53,31 @@ func (l *liveMapState) beginPoll(now time.Time) bool {
 
 // canApplyReply prevents a solicited reply from replacing a newer pose or upload reference.
 func (l *liveMapState) canApplyReply(requestStarted time.Time) bool {
-	return !l.poseAt.After(requestStarted) && !l.refAt.After(requestStarted) &&
-		!l.poseClearedAt.After(requestStarted)
+	return !l.frameAt.After(requestStarted) && !l.refAt.After(requestStarted) &&
+		!l.liveClearedAt.After(requestStarted)
 }
 
-func (l *liveMapState) current(now time.Time) robotmap.Pose {
-	if l.poseAt.IsZero() || now.Sub(l.poseAt) >= liveMapPoseTTL {
-		return robotmap.Pose{}
+func (l *liveMapState) current(now time.Time) robotmap.LiveMap {
+	if l.frameAt.IsZero() || now.Sub(l.frameAt) >= liveMapTTL {
+		return robotmap.LiveMap{}
 	}
-	return l.pose
+	return l.frame
 }
 
 func (l *liveMapState) accept(encoded string, when time.Time) bool {
-	if when.Before(l.poseAt) {
+	if when.Before(l.frameAt) || when.Before(l.liveClearedAt) {
 		return false
 	}
-	pose, err := robotmap.DecodeLivePose(encoded)
+	frame, err := robotmap.DecodeLiveMap(encoded)
 	if err != nil {
 		return false
 	}
-	l.pose, l.poseAt = pose, when
+	if l.showTrail && !l.trailStopped {
+		frame = l.trail.Observe(frame)
+	} else {
+		frame = frame.WithoutTrail()
+	}
+	l.frame, l.frameAt = frame, when
 	return true
 }
 
@@ -88,12 +96,12 @@ func liveMapSlot(robotID, name string) string {
 
 func (s *savedMapWatcher) readLiveUpload(robotID string, now time.Time) {
 	l := s.live[robotID]
-	if l == nil || l.slot == "" || now.Sub(l.refAt) >= liveMapPoseTTL {
+	if l == nil || l.slot == "" || now.Sub(l.refAt) >= liveMapTTL {
 		return
 	}
 	path := filepath.Join(s.dir, robotID, l.slot)
 	info, err := os.Stat(path)
-	if err != nil || info.ModTime().Before(l.refAt.Add(-5*time.Second)) || !info.ModTime().After(now.Add(-liveMapPoseTTL)) || sameMapFile(info, l.file) {
+	if err != nil || info.ModTime().Before(l.refAt.Add(-5*time.Second)) || !info.ModTime().After(now.Add(-liveMapTTL)) || sameMapFile(info, l.file) {
 		return
 	}
 	l.file = info
@@ -165,10 +173,18 @@ func (s *savedMapWatcher) observeVacuumState(robot robotIdentity, update publica
 	}
 	l := s.liveFor(robot.robotID)
 	l.active = update.payload == `{"state":"cleaning"}` || update.payload == `{"state":"returning"}`
+	switch update.payload {
+	case `{"state":"cleaning"}`, `{"state":"returning"}`, `{"state":"paused"}`:
+		l.trailStopped = false
+	case `{"state":"idle"}`, `{"state":"docked"}`, `{"state":"error"}`:
+		l.trailStopped = true
+		l.trail = robotmap.Trail{}
+		l.frame = l.frame.WithoutTrail()
+	}
 	if update.payload == `{"state":"docked"}` {
-		l.pose = robotmap.Pose{}
-		l.poseAt = time.Time{}
-		l.poseClearedAt = now
+		l.frame = robotmap.LiveMap{}
+		l.frameAt = time.Time{}
+		l.liveClearedAt = now
 		l.slot = ""
 	}
 }

@@ -27,6 +27,13 @@ jobs:
       - run: go test -race ./...
       - name: Test against Mosquitto
         run: go test -race -tags=integration -run 'Integration$' -count=1 -timeout=3m ./internal/moha
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Test with MQTT Vacuum Camera's renderer
+        run: |
+          python -m pip install -r internal/moha/testdata/camera-render-requirements.txt
+          MOHA_TEST_CAMERA_PYTHON=python go test -run '^TestValetudoCameraRenderContract$' -count=1 ./internal/moha
       - run: go build ./...
 
   image:

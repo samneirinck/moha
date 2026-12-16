@@ -48,6 +48,31 @@ func TestValetudoDiscoveryClearsLegacyRetainedTopics(t *testing.T) {
 	}
 }
 
+func TestValetudoTelemetryUsesCameraTopics(t *testing.T) {
+	for _, tc := range []struct {
+		entity, payload, cameraProperty, cameraPayload string
+	}{
+		{"vacuum", `{"state":"cleaning"}`, "StatusStateAttribute/status", "cleaning"},
+		{"vacuum", `{"state":"docked"}`, "StatusStateAttribute/status", "idle"},
+		{"battery", "82", "BatteryStateAttribute/level", "82"},
+		{"mop_pad_attached", "true", "AttachmentStateAttribute/mop", "true"},
+		{vacuumCleaningMode, "Vacuum and mop", "OperationModeControlCapability/preset", "vacuum_and_mop"},
+		{"dock_status", "washing", "DockStatusStateAttribute/status", "cleaning"},
+		{"dock_status", "drying", "DockStatusStateAttribute/status", "drying"},
+		{"fault_code", "999999", "StatusStateAttribute/error_description", "Robot fault 999999"},
+		{"fault_code", "0", "StatusStateAttribute/error_description", ""},
+	} {
+		got, ok := valetudoTelemetry("123", publication{robotStateTopic("123", tc.entity), tc.payload, true})
+		want := publication{"moha-map/123/" + tc.cameraProperty, tc.cameraPayload, true}
+		if !ok || got != want {
+			t.Errorf("%s: got %+v, %v; want %+v", tc.entity, got, ok, want)
+		}
+	}
+	if _, ok := valetudoTelemetry("123", publication{robotStateTopic("456", "battery"), "82", true}); ok {
+		t.Fatal("mirrored another robot's battery")
+	}
+}
+
 func TestValetudoSavedMapLocalSample(t *testing.T) {
 	path := os.Getenv("MOHA_TEST_SAVED_MAP")
 	if path == "" {
@@ -65,7 +90,7 @@ func TestValetudoSavedMapLocalSample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, _, err := robotmap.EncodeValetudo(f, angle, robotmap.Pose{})
+	payload, _, err := robotmap.EncodeValetudo(f, angle, robotmap.LiveMap{})
 	if err != nil {
 		t.Fatal(err)
 	}

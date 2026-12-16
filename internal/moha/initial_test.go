@@ -28,6 +28,26 @@ func TestStartupReadsKeepNewerUpdates(t *testing.T) {
 	}
 }
 
+func TestMopPadAttachmentIsV50Only(t *testing.T) {
+	robot := robotIdentity{robotID: "123", model: v50Model}
+	if !slices.Contains(startupPropertyKeys(robot), mopPadAttachmentKey) {
+		t.Fatal("mop-pad attachment missing from the startup read")
+	}
+	for _, tc := range []struct{ raw, want string }{{"0", "true"}, {"1", "false"}, {"-1", ""}, {"null", ""}} {
+		got, ok := robot.propertyUpdate(mopPadAttachmentKey, []byte(tc.raw))
+		if tc.want == "" {
+			if ok {
+				t.Errorf("unexpected attachment state for %s", tc.raw)
+			}
+		} else if !ok || got != (publication{robotStateTopic(robot.robotID, "mop_pad_attached"), tc.want, true}) {
+			t.Errorf("attachment %s: got %+v, %v", tc.raw, got, ok)
+		}
+	}
+	if _, ok := (robotIdentity{robotID: "123"}).propertyUpdate(mopPadAttachmentKey, []byte("0")); ok {
+		t.Fatal("unsupported robot exposed V50 mop-pad attachment")
+	}
+}
+
 func TestPropertyReadStateUpdates(t *testing.T) {
 	const robotID = "123"
 	got := propertyReadStateUpdates(robotIdentity{robotID: robotID}, []byte(`[

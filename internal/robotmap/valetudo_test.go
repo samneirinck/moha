@@ -14,7 +14,7 @@ func TestValetudoSavedMap(t *testing.T) {
 		t.Fatal(err)
 	}
 	frame.roomNames = mapRoomNames([]byte(`{"1":{"name":"S2l0Y2hlbg=="},"2":{"type":6,"index":1}}`))
-	payload, segments, err := EncodeValetudo(frame, angle, Pose{})
+	payload, segments, err := EncodeValetudo(frame, angle, LiveMap{})
 	if err != nil {
 		t.Fatal(err)
 	}

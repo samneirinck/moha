@@ -73,7 +73,7 @@ func TestLocalizedCleanUsesMatchingMapAndRobotSettings(t *testing.T) {
 	}
 	idle := "idle"
 	state := vacuumEntityState{State: &idle}
-	live := liveMapState{pose: robotmap.Pose{MapID: 9, X: -450, Y: -300, Heading: 10, Valid: true}, poseAt: now}
+	live := liveMapState{frame: robotmap.LiveMap{Pose: robotmap.Pose{MapID: 9, X: -450, Y: -300, Heading: 10, Valid: true}}, frameAt: now}
 	spot := vacuumCommand{commandName: vacuumSpot}
 	if !spot.bindSpot(cached, &state, &live, now) {
 		t.Fatal("fresh on-map pose rejected")

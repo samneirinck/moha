@@ -47,7 +47,7 @@ type savedMapWatcher struct {
 type cachedSavedMap struct {
 	frame    robotmap.Frame
 	angle    int
-	lastPose robotmap.Pose
+	lastLive robotmap.LiveMap
 	rooms    map[string]string
 	md5      string
 }
@@ -86,7 +86,7 @@ func (s *savedMapWatcher) scan(robot robotIdentity, availability string) []publi
 	s.readLiveUpload(robotID, now)
 	if sameMapFile(info, prev) {
 		if s.valetudo {
-			return s.refreshValetudoPose(robotID, now)
+			return s.refreshValetudoLiveMap(robotID, now)
 		}
 		return nil
 	}
@@ -120,9 +120,9 @@ func (s *savedMapWatcher) scan(robot robotIdentity, availability string) []publi
 		pubs = savedMapClear(robotID) // Remove the previous PNG entity in Valetudo-only mode.
 	}
 	if s.valetudo {
-		pose := s.projectablePose(robotID, frame, now)
-		if payload, segments, err := robotmap.EncodeValetudo(frame, angle, pose); err == nil {
-			cached.lastPose = pose
+		live := s.liveForFrame(robotID, frame, now)
+		if payload, segments, err := robotmap.EncodeValetudo(frame, angle, live); err == nil {
+			cached.lastLive = live
 			s.cached[robotID] = cached
 			pubs = append(pubs, valetudoMapPublications(robotID, payload, segments)...)
 		} else {
@@ -132,31 +132,28 @@ func (s *savedMapWatcher) scan(robot robotIdentity, availability string) []publi
 	return pubs
 }
 
-func (s *savedMapWatcher) projectablePose(robotID string, f robotmap.Frame, now time.Time) robotmap.Pose {
+func (s *savedMapWatcher) liveForFrame(robotID string, f robotmap.Frame, now time.Time) robotmap.LiveMap {
 	if l := s.live[robotID]; l != nil {
-		pose := l.current(now)
-		if f.ContainsPose(pose) {
-			return pose
-		}
+		return l.current(now).ForFrame(f)
 	}
-	return robotmap.Pose{}
+	return robotmap.LiveMap{}
 }
 
-func (s *savedMapWatcher) refreshValetudoPose(robotID string, now time.Time) []publication {
+func (s *savedMapWatcher) refreshValetudoLiveMap(robotID string, now time.Time) []publication {
 	c, ok := s.cached[robotID]
 	if !ok {
 		return nil
 	}
-	pose := s.projectablePose(robotID, c.frame, now)
-	if pose == c.lastPose {
+	live := s.liveForFrame(robotID, c.frame, now)
+	if live.Equal(c.lastLive) {
 		return nil
 	}
-	payload, _, err := robotmap.EncodeValetudo(c.frame, c.angle, pose)
+	payload, _, err := robotmap.EncodeValetudo(c.frame, c.angle, live)
 	if err != nil {
 		slog.Warn("live position not exported", "device_id", robotID, "error", err)
 		return nil
 	}
-	c.lastPose = pose
+	c.lastLive = live
 	s.cached[robotID] = c
 	return []publication{valetudoMapPublication(robotID, payload)}
 }
