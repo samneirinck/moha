@@ -121,6 +121,9 @@ class MohaFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return await self.async_step_confirm()
         return self.async_show_form(
             step_id="user",
+            description_placeholders={
+                "setup_url": "https://github.com/samneirinck/moha/blob/main/docs/setup.md"
+            },
             data_schema=probatio.Schema({probatio.Optional("hostname"): str}),
             errors=errors,
         )

@@ -236,6 +236,15 @@ async def test_manual(hass, monkeypatch):
     monkeypatch.setattr(config_flow, "PROBE_SECONDS", 0.05)
     flow = await entries.flow.async_init("moha", context={"source": "user"})
     assert flow["step_id"] == "user"
+    translations = json.loads(
+        Path("custom_components/moha/translations/en.json").read_text()
+    )
+    description = translations["config"]["step"]["user"]["description"]
+    assert "https://" not in description
+    assert (
+        "[Setup guide](https://github.com/samneirinck/moha/blob/main/docs/setup.md)"
+        in description.format(**flow["description_placeholders"])
+    )
     flow_id = flow["flow_id"]
     result = await entries.flow.async_configure(flow_id, {"hostname": "8.8.8.8"})
     assert result["errors"] == {"hostname": "dns_public"}

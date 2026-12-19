@@ -5,7 +5,7 @@
     "step": {
       "user": {
         "title": "Check your robot connection",
-        "description": "Home Assistant is connected to MQTT. Moha is listening for MOVA and Dreame robots.\n\nPoint the robot’s broker hostname at your local MQTT broker in DNS. Configure a compatible TLS listener (usually 19974 for MOVA or 19973 for Dreame), then restart the robot. [Setup guide](https://github.com/samneirinck/moha/blob/main/docs/setup.md)\n\nEnter the hostname the robot normally uses to check DNS from Home Assistant, or leave it blank to skip. Submit to check for robot messages.",
+        "description": "Home Assistant is connected to MQTT. Moha is listening for MOVA and Dreame robots.\n\nPoint the robot’s broker hostname at your local MQTT broker in DNS. Configure a compatible TLS listener (usually 19974 for MOVA or 19973 for Dreame), then restart the robot. [Setup guide]({setup_url})\n\nEnter the hostname the robot normally uses to check DNS from Home Assistant, or leave it blank to skip. Submit to check for robot messages.",
         "data": {
           "hostname": "Robot’s broker hostname (optional)"
         }
