@@ -125,7 +125,12 @@ class Floor:
         await self.robot.rpc.action(4, 1, {1: 20 if spot else 18, 10: compact(data)})
 
     async def request_missing(self):
-        if not self.hub.uploads_enabled or not self.hub.uploads.origin():
+        if not self.hub.uploads_enabled:
+            return
+        if not self.hub.uploads.origin():
+            _LOGGER.debug(
+                "Skipping saved map request for %s: no internal URL", self.robot.did
+            )
             return
         # Wait for any startup disk scan before deciding whether to ask the robot.
         async with self.lock:
@@ -147,9 +152,13 @@ class Floor:
                 "Enable map uploads and configure an internal Home Assistant URL"
             )
         started = time.monotonic()
+        if saved:
+            _LOGGER.debug("Requesting saved map from %s", self.robot.did)
         result = await self.robot.rpc.action(
             6, 1, {2: '{"frame_type":"T"}' if saved else LIVE_INPUT}
         )
+        if saved:
+            _LOGGER.debug("Robot %s acknowledged saved map request", self.robot.did)
         if isinstance(result.get("out"), list):
             for field in result["out"]:
                 if isinstance(field, dict):

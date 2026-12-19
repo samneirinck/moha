@@ -12,7 +12,7 @@ from homeassistant.helpers.event import async_track_time_interval
 
 from . import valetudo
 from .profile import DOMAIN, V50
-from .protocol import DID, MODEL, TOPICS, compact, parse
+from .protocol import DID, MODEL, TOPICS, compact, debug_received, parse
 from .robot import Robot
 
 _LOGGER = logging.getLogger(__name__)
@@ -165,6 +165,7 @@ class Hub:
 
     @callback
     def receive(self, msg):
+        debug_received(msg)
         if msg.retain or not self.connected:
             return
         if msg.topic.startswith("/recv/"):

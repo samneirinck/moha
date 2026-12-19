@@ -1,6 +1,7 @@
 """Robot PUTs to one-use, expiring capabilities, never to client-selected paths."""
 
 import asyncio
+import logging
 import os
 import tempfile
 import time
@@ -15,6 +16,7 @@ from homeassistant.helpers.network import NoURLAvailableError, get_url
 from .maps import MAX_BYTES, saved_map
 from .protocol import integer
 
+_LOGGER = logging.getLogger(__name__)
 BASE = "/api/moha/uploads"
 
 
@@ -72,7 +74,13 @@ class UploadView(HomeAssistantView):
         now = time.monotonic()
         self.grants = {k: g for k, g in self.grants.items() if g.expires > now}
         origin = self.origin()
-        if not origin or len(self.grants) + len(indexes) > 256:
+        if not origin:
+            _LOGGER.debug(
+                "No internal Home Assistant URL for robot %s uploads", event.did
+            )
+            return None
+        if len(self.grants) + len(indexes) > 256:
+            _LOGGER.debug("Upload grant limit reached for robot %s", event.did)
             return None
         urls = []
         for i in indexes:
@@ -89,6 +97,9 @@ class UploadView(HomeAssistantView):
                     "index": i,
                 }
             )
+        _LOGGER.debug(
+            "Offered upload grants to robot %s for indexes %s", event.did, indexes
+        )
         return {"id": event.request_id, "result": {"urls": urls}}
 
     def _grant(self, token):
@@ -106,7 +117,13 @@ class UploadView(HomeAssistantView):
     head = get
 
     async def put(self, request, token):
-        grant = self._grant(token)
+        try:
+            grant = self._grant(token)
+        except web.HTTPNotFound:
+            _LOGGER.debug("Received PUT without an active robot upload grant")
+            raise
+        did, index = grant.path.parent.name, grant.path.name
+        _LOGGER.debug("Received PUT for robot %s upload index %s", did, index)
         if grant.busy:
             raise web.HTTPConflict()
         if self.slots.locked():
@@ -123,8 +140,15 @@ class UploadView(HomeAssistantView):
                 try:
                     await self.hass.async_add_executor_job(store, grant.path, data)
                 except (ValueError, RecursionError) as err:
+                    _LOGGER.debug("Rejected invalid saved-map upload for robot %s", did)
                     raise web.HTTPBadRequest(text="Invalid saved map") from err
                 self.grants.pop(token, None)
+                _LOGGER.debug(
+                    "Stored upload for robot %s index %s (%s bytes)",
+                    did,
+                    index,
+                    len(data),
+                )
             except TimeoutError as err:
                 raise web.HTTPRequestTimeout() from err
             finally:

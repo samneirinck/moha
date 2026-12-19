@@ -12,6 +12,12 @@ You can also copy a saved map list to `uploads/<robot-id>/9` manually. Moha chec
 
 Live frames provide the robot’s position, active rooms, cleaning zones, reported obstacles and trail. Moha polls while cleaning or returning if live updates stop. Live overlays expire after 25 seconds. Spot cleaning requires an on-map position no more than eight seconds old and an idle or paused vacuum. [Controls](controls.md)
 
+## Troubleshoot uploads
+
+Enable debug logging on the Moha integration in Home Assistant and check **Settings → System → Logs**. To capture initial onboarding, set `custom_components.moha` to `debug` in Home Assistant’s `logger` configuration before adding the integration. Debug logs summarize every received MQTT packet on Moha’s subscriptions, including ignored and malformed packets. For a saved map, look for the request, an upload URL request for index `9`, and `Stored upload`. A robot acknowledgement alone does not mean the file arrived.
+
+The summaries include MQTT topics and robot IDs, but not raw payloads, map contents, passwords or upload tokens. Turn debug logging off when finished.
+
 ## Optional MQTT Vacuum Camera
 
 If you use an external map renderer, enable **Also publish maps and status to MQTT**. This publishes retained Valetudo v2 data under `moha-map/<robot-id>/`. Broker clients with access can see your floor plan. You need publish rights on this prefix and on `<discovery-prefix>/vacuum/moha_map_<id>/config`.
