@@ -17,10 +17,23 @@ python3.14 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements-test.txt
 python -m pytest -q
-ruff check custom_components tests
-ruff format --check custom_components tests
+ruff check custom_components scripts tests
+ruff format --check custom_components scripts tests
 ```
 
 For manual testing copy `custom_components/moha` into a test Home Assistant configuration and restart. Do not commit household captures, maps, credentials or robot registries.
 
-For Marketplace distribution, put the integration on the public repository’s default branch, update `custom_components/moha/manifest.json` and publish a GitHub release matching its version. The README link adds a custom repository, not a catalog listing. [Marketplace publication guide](https://contributors.home-assistant.io/marketplace/guides/integrations/)
+## Release
+
+Merge to `main` first. Merging alone never publishes a release. In **Actions → Release → Run workflow**, select **main** and a bump:
+
+- **beta** previews the next minor: `0.1.0-beta.1`, then `0.1.0-beta.2`, etc. Test on hardware with Marketplace pre-releases enabled.
+- **minor** publishes the next minor stable version (e.g. `0.1.0`), promoting the current beta series if present.
+- **patch** increments the stable patch number. It is blocked while a newer beta is on main to avoid shipping beta changes as a fix.
+- **major** increments the major number and resets minor and patch.
+
+Preview locally with `python scripts/release.py plan beta` after fetching tags. Do not edit the manifest version manually. The workflow stages the candidate for tests and Hassfest, runs HACS repository validation, then commits the version and pushes the commit and matching tag atomically. The publishing job needs permission to push to main and create tags and releases. A protected branch or a newer commit on main can prevent the push.
+
+If only GitHub Release creation fails after the tag was pushed, publish **that existing tag** in GitHub Releases with generated notes (mark betas as pre-releases). Do not start a new bump. Review generated notes and put any migration instructions first.
+
+For Marketplace distribution, keep the integration on the public repository’s default branch. The README link adds a custom repository, not a catalog listing. [Marketplace publication guide](https://contributors.home-assistant.io/marketplace/guides/integrations/)
