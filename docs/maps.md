@@ -18,4 +18,4 @@ If you use an external map renderer, enable **Also publish maps and status to MQ
 
 With MQTT discovery enabled, Moha also publishes a separate **read-only** MQTT vacuum named **Moha map <robot-id>**. Select that source in MQTT Vacuum Camera, not the native Moha vacuum. Use the native vacuum for commands. No map changes are sent back to the robot. If migrating from the bridge, you may need to reconfigure the camera.
 
-Keep MQTT connected when disabling export so Moha can retract retained messages. If the broker was offline, check and clear the corresponding retained topics manually. For the legacy bridge’s environment variables, see [bridge maps](bridge-maps.md).
+Keep MQTT connected when disabling export so Moha can retract retained messages. If the broker was offline, check and clear the corresponding retained topics manually.

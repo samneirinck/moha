@@ -31,5 +31,3 @@ Home Assistant and the robot must use the **same MQTT broker**. They can use dif
 2. Keep the existing broker, listeners, DNS and MQTT integration. Moha discovers robots afresh. For maps you can copy each `uploads/<id>/9` to the same relative path under the Home Assistant config directory.
 3. The old bridge’s MQTT entities are separate from native Moha entities. If needed, remove obsolete MQTT discovery configurations by clearing **only** the old retained `homeassistant/<component>/moha_mova_<id>/<key>/config` topics. Check entity IDs in your automations and dashboards. Direct bridge command topics such as `moha/mova/<id>/vacuum/set` are not native HA actions.
 4. Update any [map consumers](maps.md). Previously retained MQTT messages are not erased by installing Moha.
-
-For the legacy service rather than the integration, see [Go bridge](bridge.md). Persist `config.json` and `config.json.devices.json` together.

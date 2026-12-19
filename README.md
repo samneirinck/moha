@@ -1,6 +1,6 @@
 # Moha
 
-Run MOVA and Dreame robots locally in **Home Assistant**. Install one custom integration for the whole household. Moha uses Home Assistant’s MQTT connection and creates native devices, so you don’t need a separate service, a Go runtime, or a second set of broker credentials.
+Run MOVA and Dreame robots locally in **Home Assistant**. Install one custom integration for the whole household. Moha uses Home Assistant’s MQTT connection and creates native devices, so you don’t need a separate service or a second set of broker credentials.
 
 [![Open Moha in Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=samneirinck&repository=moha&category=integration)
 
@@ -25,4 +25,4 @@ Run MOVA and Dreame robots locally in **Home Assistant**. Install one custom int
 
 **Privacy:** Moha saves robot identities and firmware locally. With uploads enabled, supported robots can send map files to Home Assistant’s internal URL. MQTT floor-plan export is optional and **off by default**. Restrict access to your broker, Home Assistant and backups. The integration does not capture raw traffic to disk.
 
-This is a personal project. The Python integration has been tested with simulated robots, not verified on every model or firmware. The [standalone Go bridge and CLI](docs/bridge.md) remain available for existing installations; they are not installed by Marketplace.
+This is a personal project. The Python integration has been tested with simulated robots, not verified on every model or firmware.
