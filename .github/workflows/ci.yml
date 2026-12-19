@@ -13,6 +13,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  integration:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        homeassistant: ["2026.11.0", "2026.12.2"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - run: sudo apt-get update && sudo apt-get install -y mosquitto
+      - run: python -m pip install -r requirements-test.txt "homeassistant==${{ matrix.homeassistant }}"
+      - run: ruff check custom_components tests
+      - run: ruff format --check custom_components tests
+      - run: python -m pytest -q
+
+  hassfest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: home-assistant/actions/hassfest@master
+
   test:
     if: github.event_name != 'push' || !github.event.deleted
     runs-on: ubuntu-latest

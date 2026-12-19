@@ -1,42 +1,21 @@
-# V50 maps
+# V50 floor plans
 
-Place the saved map list at `uploads/<ROBOT_ID>/9` beside the configuration file, using the robot's numeric ID. Keep a backup. Room cleaning checks the file against the robot's current map, even when display is disabled.
+The native **Saved map** image on the robot device shows the current floor with live overlays when available. It does not require MQTT Vacuum Camera. Add the image entity to a dashboard or open it from Devices & services.
 
-## Get maps from the robot
+## Get the saved map
 
-Skip this step if you already have the file.
+1. In Moha’s setup or options, leave **Allow robot map uploads** enabled. Under **Settings → System → Network**, make sure Home Assistant’s internal URL is reachable from the robot. A LAN address such as `http://192.168.1.20:8123` is suitable on a trusted network. No extra web server is required.
+2. Moha requests the saved map after the initial property reads if none is present. Use **Refresh saved map** after editing or switching floors, or to retry. An acknowledgement does not guarantee delivery.
+3. The robot asks for one-use PUT URLs, valid for one hour. Files are stored under `uploads/<robot-id>/` in the Home Assistant config directory, up to 16 MiB per file. Protect this directory, backups and MQTT access. Moha never serves these files from upload URLs. Disabling uploads revokes outstanding grants but does not delete files.
 
-1. Set `MOVA_UPLOAD_BASE_URL=http://192.168.1.20:8080` using Moha's address as seen by the robot. Keep the listener on a trusted LAN.
-2. Restart Moha and run the [CLI](cli.md) action `request-saved-map`.
-3. Check for a new `9` file. An acknowledgment doesn't guarantee an upload.
+You can also copy a saved map list to `uploads/<robot-id>/9` manually. Moha checks for changes every five seconds. Only unencrypted V50 frames are supported. Room labels are available via Home Assistant’s vacuum segment mapping. A stale local map cannot be used for localized cleaning: Moha compares the file with the robot’s active map version before each command.
 
-Upload URLs are single-use secrets valid for one hour. Each upload replaces its index, up to 16 MiB.
+Live frames provide the robot’s position, active rooms, cleaning zones, reported obstacles and trail. Moha polls while cleaning or returning if pushes go quiet. Live overlays expire after 25 seconds. Spot cleaning requires an on-map position no more than eight seconds old and an idle or paused vacuum. [Controls](controls.md)
 
-## Display in Home Assistant
+## Optional MQTT Vacuum Camera
 
-When a supported robot has a saved map, Moha publishes it for MQTT Vacuum Camera by default, with room names and live position when available. Change these settings and restart Moha:
+If you use an external map renderer, enable **Also publish maps and status to MQTT**. This publishes retained Valetudo v2 data under `moha-map/<robot-id>/`. Broker clients with access can see your floor plan. You need publish rights on this prefix and on `<discovery-prefix>/vacuum/moha_map_<id>/config`.
 
-| Variable | Result |
-| --- | --- |
-| `MOVA_PUBLISH_VALETUDO_MAP=0` | Disable MQTT Vacuum Camera map publishing |
-| `MOVA_PUBLISH_MAP=1` | Also publish a static **Saved map** image, refreshed when the file changes |
+With MQTT discovery enabled, Moha also publishes a separate **read-only** MQTT vacuum named **Moha map <robot-id>**. Select that source in MQTT Vacuum Camera, not the native Moha vacuum. Use the native vacuum for commands. No map changes are sent back to the robot. If migrating from the bridge, you may need to reconfigure the camera.
 
-For MQTT Vacuum Camera, select the existing Moha vacuum. After upgrading and restarting Moha, reload Home Assistant’s **MQTT** integration first, then reload the **MQTT Vacuum Camera** entry. Reloading only the camera can leave it using a stale topic from the vacuum’s existing MQTT subscriptions. The camera map now uses `moha-map/<ROBOT_ID>`; vacuum state and command topics are unchanged. The adapter is read-only. A missing or stale position hides the marker. The camera reports idle while the vacuum is docked so its renderer can handle a map without a robot marker; the Home Assistant vacuum and dock status are unchanged.
-
-To hide a room in Home Assistant, open MQTT Vacuum Camera’s **Image Settings → Map Elements Visibility → Segments Visibility**. After submitting the room toggles, return to the camera options’ main menu and select **Save Options**. This changes the camera view, not the MQTT map payload.
-
-### What MQTT Vacuum Camera can display
-
-The [camera integration](https://github.com/sca075/mqtt_vacuum_camera#-features) handles colours, visibility, cropping, calibration, snapshots, and streaming. Moha supplies the map data for those features:
-
-| Source | Published data |
-| --- | --- |
-| Saved map | Room outlines and names, known floor materials, charger position, no-go and no-mop rectangles, virtual walls, and explicit carpet rectangles |
-| Fresh live frame for the displayed floor | Robot position, active rooms and cleaning zones, reported obstacle positions, and a bounded trail of reported path sections |
-| Robot telemetry | Activity, battery level, fault description, dock status, mop-pad attachment, and the configured cleaning mode for camera mop styling |
-
-Only data present in the robot’s messages is shown. Refresh the saved-map upload after editing boundaries in the MOVA app. Live overlays dim out when no new frame arrives for 25 seconds. The trail is kept in memory during the current run and cleared on idle, docking, error, or a floor change. Missing trail sections are left blank rather than reconstructed. Passable thresholds are not drawn as virtual walls.
-
-Moha does not yet export predicted routes, obstacle photos, or a separately selectable stream for each floor. Camera-specific controls that expect native Valetudo commands or Rand256 sensors are not emulated; use the existing Moha vacuum entity for commands. Map overlays are read-only and do not change the robot’s restrictions.
-
-**Floor plans are retained on MQTT.** Restrict broker access. To retract a map, move the `9` file out of `uploads/` and let Moha clear retained messages before disabling publishing.
+Keep MQTT connected when disabling export so Moha can retract retained messages. If the broker was offline, check and clear the corresponding retained topics manually. For the legacy bridge’s environment variables, see [bridge maps](bridge-maps.md).

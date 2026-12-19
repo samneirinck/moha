@@ -1,6 +1,11 @@
 [tools]
+python = "3.14"
 go = "1.27.4"
 
 [tasks.dev]
-description = "Run the local development server"
+description = "Run the legacy Go bridge (not alongside the HA integration)"
 run = "go run ./cmd/moha"
+
+[tasks.test]
+description = "Run the Home Assistant tests in the active Python environment"
+run = "python -m pytest -q"

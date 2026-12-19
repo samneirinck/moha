@@ -1,0 +1,268 @@
+"""Exercise the actual HA integration, MQTT discovery and services with Mosquitto."""
+
+import asyncio
+import json
+import shutil
+import socket
+import subprocess
+from pathlib import Path
+from types import MappingProxyType
+
+import aiohttp
+import pytest
+import pytest_asyncio
+from homeassistant import bootstrap, config_entries, core, loader
+from homeassistant.components import mqtt
+from homeassistant.core_config import async_process_ha_core_config
+from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
+
+from custom_components.moha import config_flow
+from custom_components.moha.profile import V50
+
+from .test_maps import saved
+
+
+def port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+async def until(check):
+    async with asyncio.timeout(6):
+        while not (result := check()):
+            await asyncio.sleep(0.05)
+        return result
+
+
+@pytest_asyncio.fixture
+async def hass(tmp_path):
+    if not shutil.which("mosquitto"):
+        pytest.skip("Install mosquitto to run the HA integration test")
+    (tmp_path / "configuration.yaml").write_text("{}")
+    (tmp_path / "custom_components").symlink_to(Path("custom_components").resolve())
+    broker_port = port()
+    http_port = port()
+    broker = subprocess.Popen(
+        ["mosquitto", "-p", str(broker_port)], stderr=subprocess.DEVNULL
+    )
+    hass = core.HomeAssistant(str(tmp_path))
+    loader.async_setup(hass)
+    hass.config.skip_pip = True
+    client = None
+    try:
+        config = {
+            "http": {"server_host": ["127.0.0.1"], "server_port": http_port},
+            "homeassistant": {"internal_url": f"http://127.0.0.1:{http_port}"},
+        }
+        hass.config_entries = config_entries.ConfigEntries(hass, config)
+        await loader.async_get_custom_components(hass)
+        assert await bootstrap.async_load_base_functionality(hass)
+        for domain in bootstrap.CORE_INTEGRATIONS:
+            assert await async_setup_component(hass, domain, config)
+        await async_process_ha_core_config(hass, config["homeassistant"])
+        assert await async_setup_component(hass, "http", config)
+        await hass.async_start()
+        client = config_entries.ConfigEntry(
+            domain="mqtt",
+            title="MQTT",
+            data={"broker": "127.0.0.1", "port": broker_port, "protocol": "5"},
+            options={},
+            discovery_keys=MappingProxyType({}),
+            source="user",
+            unique_id=None,
+            version=2,
+            minor_version=1,
+            subentries_data=[],
+        )
+        await hass.config_entries.async_add(client)
+        assert client.state == config_entries.ConfigEntryState.LOADED
+        await until(lambda: mqtt.is_connected(hass))
+        # HA batches MQTT subscriptions.
+        await asyncio.sleep(0.7)
+        yield hass
+    finally:
+        if client and client.state == config_entries.ConfigEntryState.LOADED:
+            await hass.config_entries.async_unload(client.entry_id)
+        await hass.async_stop(force=True)
+        broker.terminate()
+        broker.wait(timeout=5)
+
+
+def entity(hass, domain, did, name):
+    return er.async_get(hass).async_get_entity_id(
+        domain, "moha", f"moha_mova_{did}_{name}"
+    )
+
+
+async def send(hass, did, method, params, model=V50):
+    channel = {"dev_start": "pair", "properties_changed": "status"}.get(method, "query")
+    end = "/" if channel == "pair" else "/1/"
+    await mqtt.async_publish(
+        hass,
+        f"/{channel}/{did}/user/{model}{end}",
+        json.dumps({"did": did, "id": 5, "data": {"method": method, "params": params}}),
+        qos=1,
+    )
+
+
+@pytest.mark.asyncio
+async def test_live(hass, tmp_path):
+    replies = asyncio.Queue()
+    requests = []
+
+    @core.callback
+    def reply(msg):
+        replies.put_nowait((msg.topic, json.loads(msg.payload)))
+
+    async def robot(msg):
+        assert not msg.retain
+        request = json.loads(msg.payload)
+        requests.append((msg.topic, request))
+        if request["method"] == "action":
+            result = {"code": 0}
+        else:
+            assert 0 < len(request["params"]) <= 12
+            result = [
+                p | {"code": 0, "value": 65 if p["siid"] == 7 else 0}
+                for p in request["params"]
+            ]
+        await mqtt.async_publish(
+            hass,
+            f"/recv/{request['did']}/device",
+            json.dumps({"id": request["id"], "data": {"result": result}}),
+        )
+
+    off_reply = await mqtt.async_subscribe(hass, "/result/+/", reply)
+    off_robot = await mqtt.async_subscribe(hass, "/ctrl/+/", robot)
+    await asyncio.sleep(0.7)
+    entries = hass.config_entries
+    await send(hass, 123, "dev_start", {"ver": "108"})
+    progress = await until(lambda: entries.flow.async_progress_by_handler("moha"))
+    flow = progress[0]
+    assert flow["step_id"] == "confirm"
+    result = await entries.flow.async_configure(
+        flow["flow_id"], {"uploads": True, "valetudo": False}
+    )
+    entry = result["result"]
+    await hass.async_block_till_done()
+    assert entry.state == config_entries.ConfigEntryState.LOADED
+    assert await asyncio.wait_for(replies.get(), 2) == ("/result/123/", {"id": 5})
+    await asyncio.sleep(0.7)
+    await send(
+        hass,
+        123,
+        "properties_changed",
+        [{"siid": 2, "piid": 1, "value": 6}, {"siid": 3, "piid": 1, "value": 78}],
+    )
+    await send(hass, 456, "properties_changed", [{"siid": 2, "piid": 1, "value": 1}])
+    await send(hass, -7, "dev_start", {"ver": "397"}, "mova.mower.g2529b")
+    assert await asyncio.wait_for(replies.get(), 2) == ("/result/-7/", {"id": 5})
+    await until(lambda: len(hass.states.async_all("vacuum")) == 2)
+    await hass.async_block_till_done()
+    first = entity(hass, "vacuum", 123, "vacuum")
+    second = entity(hass, "vacuum", 456, "vacuum")
+    assert hass.states.get(first).state == "docked"
+    assert hass.states.get(second).state == "cleaning"
+    assert hass.states.get(entity(hass, "sensor", 123, "battery")).state == "78"
+    assert hass.states.get(entity(hass, "sensor", -7, "firmware")).state == "397"
+    assert not entity(hass, "vacuum", -7, "vacuum")
+    assert not entries.flow.async_progress_by_handler("moha")
+    await send(hass, 456, "dev_start", {"ver": "109"})
+    assert await asyncio.wait_for(replies.get(), 2) == ("/result/456/", {"id": 5})
+    assert hass.states.get(entity(hass, "sensor", 456, "firmware")).state == "109"
+    await hass.services.async_call(
+        "vacuum", "pause", {"entity_id": second}, blocking=True
+    )
+    topic, command = next(r for r in requests if r[1]["method"] == "action")
+    assert topic == "/ctrl/456/" and command["params"] == {
+        "did": "456",
+        "siid": 2,
+        "aiid": 2,
+    }
+    speaker = entity(hass, "number", 123, "speaker_volume")
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": speaker, "value": 70}, blocking=True
+    )
+    assert float(hass.states.get(speaker).state) == 65  # confirmed, not optimistic
+    await send(hass, 456, "_sync.gen_tmp_presigned_url", {"indexes": [9]})
+    topic, body = await asyncio.wait_for(replies.get(), 2)
+    assert topic == "/result/456/"
+    url = body["result"]["urls"][0]["url"]
+    async with aiohttp.ClientSession() as session:
+        raw = saved()
+        async with session.put(url, data=raw) as response:
+            assert response.status == 200
+        async with session.put(url, data=b"stale") as response:
+            assert response.status == 404
+    assert (tmp_path / "uploads/456/9").read_bytes() == raw
+    floor = entry.runtime_data.robots["456"].floor
+    await floor.refresh()
+    assert floor.rooms == {"1": "Study", "2": "Kitchen"}
+    assert floor.image.startswith(b"\x89PNG")
+    assert hass.states.get(entity(hass, "image", 456, "saved_map")).state != "unknown"
+    assert await entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert set(entry.runtime_data.robots) == {"123", "456", "-7"}
+    assert len(hass.states.async_all("vacuum")) == 2
+    options = await entries.options.async_init(entry.entry_id)
+    await entries.options.async_configure(
+        options["flow_id"], {"uploads": False, "valetudo": True}
+    )
+    await hass.async_block_till_done()
+    await until(
+        lambda: er.async_get(hass).async_get_entity_id("vacuum", "mqtt", "moha_map_456")
+    )
+    assert entry.runtime_data.export
+    options = await entries.options.async_init(entry.entry_id)
+    await entries.options.async_configure(
+        options["flow_id"], {"uploads": False, "valetudo": False}
+    )
+    await hass.async_block_till_done()
+    await until(
+        lambda: (
+            not er.async_get(hass).async_get_entity_id("vacuum", "mqtt", "moha_map_456")
+        )
+    )
+    assert await entries.async_unload(entry.entry_id)
+    off_reply()
+    off_robot()
+
+
+@pytest.mark.asyncio
+async def test_manual(hass, monkeypatch):
+    entries = hass.config_entries
+    monkeypatch.setattr(config_flow, "PROBE_SECONDS", 0.05)
+    flow = await entries.flow.async_init("moha", context={"source": "user"})
+    assert flow["step_id"] == "user"
+    flow_id = flow["flow_id"]
+    result = await entries.flow.async_configure(flow_id, {"hostname": "8.8.8.8"})
+    assert result["errors"] == {"hostname": "dns_public"}
+    result = await entries.flow.async_configure(flow_id, {})
+    assert result["step_id"] == "wait"
+    result = await entries.flow.async_configure(flow_id, {"retry": False})
+    assert result["step_id"] == "confirm"
+    result = await entries.flow.async_configure(
+        flow_id, {"uploads": False, "valetudo": False}
+    )
+    entry = result["result"]
+    assert entry.state == config_entries.ConfigEntryState.LOADED
+    assert not entry.runtime_data.robots
+    await asyncio.sleep(0.7)
+    await send(
+        hass,
+        789,
+        "properties_changed",
+        [{"siid": 3, "piid": 1, "value": 40}],
+        "dreame.vacuum.generic",
+    )
+    await until(lambda: entity(hass, "sensor", 789, "battery"))
+    assert hass.states.get(entity(hass, "sensor", 789, "battery")).state == "40"
+    assert not entity(hass, "number", 789, "speaker_volume")
+    await send(
+        hass, 789, "properties_changed", [{"siid": 3, "piid": 1, "value": 15}], V50
+    )
+    await asyncio.sleep(0.2)
+    assert hass.states.get(entity(hass, "sensor", 789, "battery")).state == "40"
+    assert await entries.async_unload(entry.entry_id)

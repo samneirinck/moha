@@ -9,6 +9,8 @@ Vacuums report battery, activity, faults, charging and dock state. **Find Robot*
 - **Cleaning mode:** vacuum, mop, both, or mop after vacuuming. Stop active tasks and disable CleanGenius and customized room cleaning before switching.
 - **Settings:** volume, child lock, carpet preferences, mop wetness, drying, detergent, charging limit and more. The Do Not Disturb toggle affects only the first existing period.
 
+Use the native vacuum’s area mapping to assign [saved rooms](maps.md) to Home Assistant areas and use `vacuum.clean_area`. The **Refresh saved map** button requests a new saved map; `request_map` requests a live frame.
+
 Moha reads settings back after writing them. Wait for the confirmed value before starting a task.
 
 ### Custom commands

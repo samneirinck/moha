@@ -1,0 +1,17 @@
+{
+  "domain": "moha",
+  "name": "Moha",
+  "categories": ["appliances_cleaning.cleaning"],
+  "codeowners": ["@samneirinck"],
+  "config_flow": true,
+  "connectivity": ["mqtt"],
+  "dependencies": ["http", "mqtt"],
+  "documentation": "https://github.com/samneirinck/moha",
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/samneirinck/moha/issues",
+  "mqtt": ["/pair/+/#"],
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}
