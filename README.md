@@ -4,8 +4,6 @@ Run MOVA and Dreame robots locally in **Home Assistant**. Install one custom int
 
 [![Open Moha in Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=samneirinck&repository=moha&category=integration)
 
-> **Testing the `python3` branch?** Marketplace reads the repository’s default branch or published release, not this branch name. Until the integration is published there, copy just [`custom_components/moha`](custom_components/moha) into your Home Assistant configuration directory as `custom_components/moha` and restart Home Assistant.
-
 ## Install
 
 1. **Connect your robot to local MQTT.** [Set up TLS and DNS](docs/setup.md) and connect Home Assistant’s MQTT integration to the same broker.
