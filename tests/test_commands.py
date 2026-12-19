@@ -10,6 +10,8 @@ from homeassistant.exceptions import HomeAssistantError
 from custom_components.moha import robot
 from custom_components.moha.profile import PROPERTIES, V50, VOLUME
 
+from .test_maps import saved
+
 
 @pytest.fixture
 def device(tmp_path):
@@ -39,6 +41,31 @@ async def test_bootstrap(device, monkeypatch):
     await device._snapshot()
     assert requested == list(PROPERTIES)
     assert device.values["battery"] == 84 and device.values["vacuum"] == "idle"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("local_map", [False, True])
+async def test_startup_map_with_incomplete_snapshot(device, monkeypatch, local_map):
+    monkeypatch.setattr(robot, "STARTUP_DELAY", 0)
+
+    async def executor(fn, *args):
+        return fn(*args)
+
+    device.hub.hass.async_add_executor_job = executor
+    device.hub.uploads_enabled = True
+    device.hub.uploads = SimpleNamespace(origin=lambda: "http://ha.local:8123")
+    device.rpc.read = AsyncMock(side_effect=HomeAssistantError("No reply"))
+    device.rpc.action = AsyncMock(return_value={"code": 0})
+    if local_map:
+        (device.floor.directory / "9").write_bytes(saved())
+
+    await device._snapshot()
+
+    if local_map:
+        assert device.floor.rooms == {"1": "Study", "2": "Kitchen"}
+        device.rpc.action.assert_not_awaited()
+    else:
+        device.rpc.action.assert_awaited_once_with(6, 1, {2: '{"frame_type":"T"}'})
 
 
 @pytest.mark.asyncio

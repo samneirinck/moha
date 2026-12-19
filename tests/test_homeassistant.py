@@ -121,6 +121,18 @@ async def test_live(hass, tmp_path):
         request = json.loads(msg.payload)
         requests.append((msg.topic, request))
         if request["method"] == "action":
+            if request["did"] == "456" and request["params"].get("in") == [
+                {"piid": 2, "value": '{"frame_type":"T"}'}
+            ]:
+                assert request["params"] == {
+                    "did": "456",
+                    "siid": 6,
+                    "aiid": 1,
+                    "in": [{"piid": 2, "value": '{"frame_type":"T"}'}],
+                }
+                await send(
+                    hass, 456, "_sync.gen_tmp_presigned_url", {"indexes": [8, 9]}
+                )
             result = {"code": 0}
         else:
             assert 0 < len(request["params"]) <= 12
@@ -175,7 +187,11 @@ async def test_live(hass, tmp_path):
     await hass.services.async_call(
         "vacuum", "pause", {"entity_id": second}, blocking=True
     )
-    topic, command = next(r for r in requests if r[1]["method"] == "action")
+    topic, command = next(
+        r
+        for r in requests
+        if r[1]["method"] == "action" and r[1]["params"]["siid"] == 2
+    )
     assert topic == "/ctrl/456/" and command["params"] == {
         "did": "456",
         "siid": 2,
@@ -186,21 +202,27 @@ async def test_live(hass, tmp_path):
         "number", "set_value", {"entity_id": speaker, "value": 70}, blocking=True
     )
     assert float(hass.states.get(speaker).state) == 65  # confirmed, not optimistic
-    await send(hass, 456, "_sync.gen_tmp_presigned_url", {"indexes": [9]})
-    topic, body = await asyncio.wait_for(replies.get(), 2)
+    topic, body = await asyncio.wait_for(replies.get(), 6)
     assert topic == "/result/456/"
-    url = body["result"]["urls"][0]["url"]
+    urls = body["result"]["urls"]
+    assert [item["index"] for item in urls] == [8, 9]
+    url = urls[1]["url"]
     async with aiohttp.ClientSession() as session:
         raw = saved()
         async with session.put(url, data=raw) as response:
             assert response.status == 200
         async with session.put(url, data=b"stale") as response:
             assert response.status == 404
+        await send(hass, 456, "_sync.gen_tmp_presigned_url", {"indexes": [9]})
+        _, body = await asyncio.wait_for(replies.get(), 2)
+        async with session.put(
+            body["result"]["urls"][0]["url"], data=b"invalid"
+        ) as response:
+            assert response.status == 400
     assert (tmp_path / "uploads/456/9").read_bytes() == raw
     floor = entry.runtime_data.robots["456"].floor
-    await floor.refresh()
+    assert (await until(lambda: floor.image)).startswith(b"\x89PNG")
     assert floor.rooms == {"1": "Study", "2": "Kitchen"}
-    assert floor.image.startswith(b"\x89PNG")
     assert hass.states.get(entity(hass, "image", 456, "saved_map")).state != "unknown"
     assert await entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()

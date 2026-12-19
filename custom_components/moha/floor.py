@@ -124,6 +124,23 @@ class Floor:
             data = {"selects": [[i, repeats, suction, water, 1] for i in ids]}
         await self.robot.rpc.action(4, 1, {1: 20 if spot else 18, 10: compact(data)})
 
+    async def request_missing(self):
+        if not self.hub.uploads_enabled or not self.hub.uploads.origin():
+            return
+        # Wait for any startup disk scan before deciding whether to ask the robot.
+        async with self.lock:
+            try:
+                await self._read()
+            except OSError:
+                _LOGGER.warning("Cannot check local saved map for %s", self.robot.did)
+                return
+            if self.plan:
+                return
+        try:
+            await self.request(saved=True)
+        except HomeAssistantError:
+            _LOGGER.debug("Saved map request not confirmed for %s", self.robot.did)
+
     async def request(self, saved=False):
         if saved and (not self.hub.uploads_enabled or not self.hub.uploads.origin()):
             raise HomeAssistantError(

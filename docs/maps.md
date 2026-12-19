@@ -5,8 +5,8 @@ The native **Saved map** image on the robot device shows the current floor with 
 ## Get the saved map
 
 1. In Moha’s setup or options, leave **Allow robot map uploads** enabled. Under **Settings → System → Network**, make sure Home Assistant’s internal URL is reachable from the robot. A LAN address such as `http://192.168.1.20:8123` is suitable on a trusted network. No extra web server is required.
-2. Moha requests the saved map after the initial property reads if none is present. Use **Refresh saved map** after editing or switching floors, or to retry. An acknowledgement does not guarantee delivery.
-3. The robot asks for one-use PUT URLs, valid for one hour. Files are stored under `uploads/<robot-id>/` in the Home Assistant config directory, up to 16 MiB per file. Protect this directory, backups and MQTT access. Moha never serves these files from upload URLs. Disabling uploads revokes outstanding grants but does not delete files.
+2. On startup, Moha checks for a usable local map first. If none is present and uploads are enabled, Moha requests the robot’s saved map over local MQTT, even if the initial property reads failed. An acknowledgement does not guarantee delivery: wait for the **Saved map** image. Use **Refresh saved map** after editing or switching floors, or to retry.
+3. The robot asks for one-use PUT URLs, valid for one hour. Files are stored under `uploads/<robot-id>/` in the Home Assistant config directory, up to 16 MiB per file. Protect this directory, backups and MQTT access. Moha never serves these files from upload URLs. An invalid saved-map upload does not replace the existing file. Disabling uploads stops automatic saved-map requests and revokes outstanding grants but does not delete files.
 
 You can also copy a saved map list to `uploads/<robot-id>/9` manually. Moha checks for changes every five seconds. Only unencrypted V50 frames are supported. Room labels are available via Home Assistant’s vacuum segment mapping. A stale local map cannot be used for localized cleaning: Moha compares the file with the robot’s active map version before each command.
 
