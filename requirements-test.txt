@@ -1,7 +1,0 @@
-# Test-only dependencies. Home Assistant supplies all integration dependencies.
-homeassistant>=2026.11.0,<2027
-aiohasupervisor==0.11.0
-paho-mqtt==2.1.0
-pytest==9.2.0
-pytest-asyncio==1.5.0
-ruff==0.17.8
