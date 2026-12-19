@@ -23,7 +23,7 @@ from custom_components.moha.profile import (
     WETNESS,
 )
 from custom_components.moha.properties import decode, setting_value
-from custom_components.moha.protocol import RPC, parse, properties
+from custom_components.moha.protocol import RPC, debug_received, parse, properties
 from custom_components.moha.robot import Robot
 
 PAIR = f"/pair/-123/user/{V50}/"
@@ -36,6 +36,35 @@ BOOT = {
 
 def message(topic, doc, retain=False):
     return SimpleNamespace(topic=topic, payload=json.dumps(doc).encode(), retain=retain)
+
+
+def test_debug_receives_retained_and_malformed_packets_without_bodies(caplog):
+    msg = message(
+        f"/query/-123/u/{V50}/eu",
+        {
+            "id": 12,
+            "data": {
+                "method": "_sync.gen_tmp_presigned_url",
+                "params": {"indexes": [9], "pwd": "private-password"},
+            },
+        },
+        retain=True,
+    )
+    debug_received(msg)
+    assert not caplog.records
+    with caplog.at_level("DEBUG", logger="custom_components.moha.protocol"):
+        debug_received(msg)
+        debug_received(
+            SimpleNamespace(topic=PAIR, retain=False, payload=b"private-body")
+        )
+    assert len(caplog.records) == 2
+    assert "retain=True" in caplog.text
+    assert (
+        "method='_sync.gen_tmp_presigned_url' id=12 upload_indexes=[9]" in caplog.text
+    )
+    assert "json_object=False" in caplog.text
+    assert "private-password" not in caplog.text
+    assert "private-body" not in caplog.text
 
 
 def test_discovery():

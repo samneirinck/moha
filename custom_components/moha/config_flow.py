@@ -13,7 +13,7 @@ from homeassistant.helpers.service_info.mqtt import MqttServiceInfo
 
 from .hub import broker_key
 from .profile import DOMAIN
-from .protocol import TOPICS, parse
+from .protocol import TOPICS, debug_received, parse
 
 PROBE_SECONDS = 5
 
@@ -55,6 +55,7 @@ class MohaFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     @callback
     def _observe(self, msg):
+        debug_received(msg)
         if event := parse(msg):
             self._remember(event)
 
@@ -92,6 +93,7 @@ class MohaFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return None
 
     async def async_step_mqtt(self, discovery_info: MqttServiceInfo):
+        debug_received(discovery_info)
         event = parse(discovery_info)
         if not event:
             return self.async_abort(reason="invalid_discovery")

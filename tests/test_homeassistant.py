@@ -108,7 +108,8 @@ async def send(hass, did, method, params, model=V50):
 
 
 @pytest.mark.asyncio
-async def test_live(hass, tmp_path):
+async def test_live(hass, tmp_path, caplog):
+    caplog.set_level("DEBUG", logger="custom_components.moha")
     replies = asyncio.Queue()
     requests = []
 
@@ -220,6 +221,10 @@ async def test_live(hass, tmp_path):
         ) as response:
             assert response.status == 400
     assert (tmp_path / "uploads/456/9").read_bytes() == raw
+    assert "upload_indexes=[8, 9]" in caplog.text
+    assert "Stored upload for robot 456 index 9" in caplog.text
+    assert "Rejected invalid saved-map upload for robot 456" in caplog.text
+    assert url not in caplog.text
     floor = entry.runtime_data.robots["456"].floor
     assert (await until(lambda: floor.image)).startswith(b"\x89PNG")
     assert floor.rooms == {"1": "Study", "2": "Kitchen"}

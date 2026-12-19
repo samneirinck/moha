@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import re
 import secrets
 import time
@@ -10,6 +11,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from homeassistant.exceptions import HomeAssistantError
+
+_LOGGER = logging.getLogger(__name__)
 
 TOPICS = ("/pair/+/#", "/query/+/#", "/status/+/#")
 DID = re.compile(r"-?[0-9]{1,20}")
@@ -40,6 +43,38 @@ def packet(payload):
         return None
     doc = unpack(payload)
     return doc if isinstance(doc, dict) else None
+
+
+def debug_received(msg):
+    """Log one summary per inbound MQTT packet without logging its body."""
+    if not _LOGGER.isEnabledFor(logging.DEBUG):
+        return
+    doc = packet(msg.payload)
+    data = doc.get("data") if doc is not None else None
+    method = request_id = indexes = None
+    if isinstance(data, dict):
+        name = data.get("method")
+        if isinstance(name, str):
+            method = name[:80]
+        ident = doc.get("id", data.get("id"))
+        if integer(ident, 2**64 - 1):
+            request_id = ident
+        params = data.get("params")
+        if method == "_sync.gen_tmp_presigned_url" and isinstance(params, dict):
+            values = params.get("indexes")
+            if isinstance(values, list) and len(values) <= 16:
+                indexes = [i for i in values if integer(i, 255)]
+    _LOGGER.debug(
+        "MQTT received topic=%r retain=%s payload_size=%s json_object=%s "
+        "method=%r id=%s upload_indexes=%s",
+        msg.topic[:200],
+        msg.retain,
+        len(msg.payload) if isinstance(msg.payload, (bytes, str)) else None,
+        doc is not None,
+        method,
+        request_id,
+        indexes,
+    )
 
 
 @dataclass(frozen=True)
