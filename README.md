@@ -8,7 +8,7 @@ Run MOVA and Dreame robots locally in **Home Assistant**. Install one custom int
 
 ## Install
 
-1. **Connect your robot to local MQTT.** [Set up TLS and DNS](docs/setup.md) and connect Home Assistant’s MQTT integration to the same broker. Already running the Go bridge? [Stop it first](docs/setup.md#migrate-from-the-go-bridge).
+1. **Connect your robot to local MQTT.** [Set up TLS and DNS](docs/setup.md) and connect Home Assistant’s MQTT integration to the same broker.
 2. On Home Assistant **2026.11 or newer**, use the badge above to add `samneirinck/moha` as a custom **Integration** repository in Marketplace. Install Moha and restart if prompted.
 3. Open **Settings → Devices & services**. Confirm the discovered Moha integration after a robot boots, or [add Moha manually](https://my.home-assistant.io/redirect/config_flow_start/?domain=moha). Manual setup can check DNS and listen for robot messages. You can finish even if the robot is asleep.
 4. Other robots appear automatically when they send a valid message. No need to add the integration again.

@@ -250,7 +250,7 @@ def shapes(plan, live):
 
 
 def geometry(plan, live, trail):
-    """Project only complete, in-bounds shapes. Do not bridge missing path sections."""
+    """Project only complete, in-bounds shapes. Leave gaps in incomplete paths."""
     for kind, coords in shapes(plan, live):
         size = 2 if kind in ("charger_location", "obstacle") else 4
         if not isinstance(coords, list) or len(coords) < size:

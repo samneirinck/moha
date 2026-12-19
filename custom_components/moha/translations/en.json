@@ -19,7 +19,7 @@
       },
       "confirm": {
         "title": "Set up Moha",
-        "description": "Robots seen on MQTT: {robots}\n\nNew robots on this broker will appear automatically. Stop any previous Moha bridge before continuing.\n\nMap uploads use the internal Home Assistant URL and save files locally. MQTT map export shares your floor plan with broker clients and is not needed for the built-in image.",
+        "description": "Robots seen on MQTT: {robots}\n\nNew robots on this broker will appear automatically.\n\nMap uploads use the internal Home Assistant URL and save files locally. MQTT map export shares your floor plan with broker clients and is not needed for the built-in image.",
         "data": {
           "uploads": "Allow robot map uploads to Home Assistant",
           "valetudo": "Also publish maps and status to MQTT (retained)"

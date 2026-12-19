@@ -1,10 +1,10 @@
-/moha
-/config.json
-/config.json.devices.json
+# Local configuration, captures and maps
+/config*.json
 /.moha-*.json
 /data/
 /uploads/
-moha-robots-*.jsonl
+/*.jsonl
+
 .venv/
 .venv-minimum/
 __pycache__/
