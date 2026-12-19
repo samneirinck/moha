@@ -1,0 +1,77 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump (beta previews the next minor; minor promotes it)"
+        type: choice
+        required: true
+        default: beta
+        options:
+          - beta
+          - patch
+          - minor
+          - major
+
+permissions:
+  contents: read
+
+concurrency:
+  group: moha-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - name: Require main
+        run: test "$GITHUB_REF" = refs/heads/main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - id: plan
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          version=$(mise run release:preview "$BUMP")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Release candidate: $version" >> "$GITHUB_STEP_SUMMARY"
+
+  validate:
+    needs: plan
+    uses: ./.github/workflows/ci.yml
+    with:
+      release_version: ${{ needs.plan.outputs.version }}
+
+  publish:
+    needs: [plan, validate]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Commit and tag the validated version
+        run: |
+          uv run --locked --no-default-groups python scripts/release.py set "$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add custom_components/moha/manifest.json
+          git commit --allow-empty -m "Release $VERSION"
+          git tag "$VERSION"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/$VERSION"
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          if [[ "$VERSION" == *-beta.* ]]; then
+            flags+=(--prerelease --latest=false)
+          fi
+          gh release create "$VERSION" --verify-tag --title "Moha $VERSION" --generate-notes "${flags[@]}"

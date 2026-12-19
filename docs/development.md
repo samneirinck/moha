@@ -1,49 +1,41 @@
 # Development
 
-## Domain terms
+## Home Assistant integration
 
-| Term | Meaning in Moha |
-| --- | --- |
-| Robot ID | The numeric robot identifier in MQTT topics and the protocol's `did` field. `MOVA_DEVICE_ID` selects a CLI target or seeds service discovery. |
-| Bridge ID | Moha's own MQTT client ID, set by `MOHA_DEVICE_ID` and used in `moha/<bridge-id>/availability`. It does not identify a robot. |
-| Robot registry | The robot identities Moha remembers for one broker, stored in the `*.devices.json` file. |
-| Robot profile | The verified capabilities for an exact robot model. |
-| Robot message | A message from the robot's `pair`, `query`, or `status` channel. |
-| Home Assistant discovery | MQTT configuration that describes a device and its entities. The robot is the physical device; a battery sensor or vacuum control is an entity. |
-| Property, state update, command | A **property** is a value addressed by `SIID.PIID` in the robot protocol. Moha turns property reads and changes into **state updates** for Home Assistant. A **command** requests a change and can translate into a property write or a protocol **action**. |
+Only `custom_components/moha/` is installed. There is no separate runtime or external Python package to release. `hacs.json` declares the minimum Home Assistant version. The single entry owns a hub; each broker robot ID owns a separate device, RPC reply table, command lock, state cache and floor plan.
 
-## Package boundaries
+- `config_flow.py`: MQTT discovery, setup checks and options.
+- `hub.py`, `robot.py`, `protocol.py`: MQTT subscriptions, device lifecycle, state snapshots, commands and wire validation.
+- `profile.py`, `properties.py`, `labels.py`: exact-model capabilities, read/write guards and labels. Do not copy vacuum actions to a mower.
+- `maps.py`, `floor.py`, `uploads.py`, `valetudo.py`: binary map decoding, localized command validation, upload grants and optional export.
+- `entity.py` and the platform modules: native push-only Home Assistant entities.
 
-- `cmd/moha`: executable entry point and signal handling.
-- `internal/moha`: CLI, HTTP setup, robot profiles and commands, MQTT session orchestration, and Home Assistant publishing.
-- `internal/broker`: MQTT URL and TLS validation, client options, and operation timeouts. It knows nothing about robots.
-- `internal/robotmap`: saved and live map decoding, room names, pose projection, and PNG/Valetudo rendering. The service owns uploads, watches files, and publishes output over MQTT.
-- `internal/capture`: bounded, asynchronous writing of private robot-message captures. The service decides which messages are unhandled.
-- `internal/jsonvalue`: shared decoding for robot fields that can arrive as either numbers or strings.
-
-## Add a robot or feature
-
-1. Register the exact model ID in [profiles.go](../internal/moha/profiles.go). Enable only verified capabilities.
-2. Add a sensor following [v50.go](../internal/moha/v50.go). One entry drives discovery, startup reads and live updates. For writable settings, see [app_settings.go](../internal/moha/app_settings.go).
-3. Put new protocol handling in the feature file, not the MQTT loop. Test that unsupported models cannot issue commands.
-4. Remove the matching TODO from [V50](../internal/moha/v50_pending.go) or [LiDAX](../internal/moha/lidax_pending.go).
-
-## Test without hardware
+Install [mise](https://mise.jdx.dev/) and put Mosquitto on your PATH. The live tests start an isolated broker on a temporary port and skip if Mosquitto is missing. From the repository root:
 
 ```sh
-go test ./...
-go test -race -tags=integration -run 'Integration$' -count=1 -timeout=3m ./internal/moha
+mise install             # Python 3.14 and uv
+mise run setup           # Sync .venv from uv.lock
+mise run test            # Current Home Assistant
+mise run test:minimum    # Minimum supported Home Assistant
+mise run lint            # Ruff lint and format checks
+mise run format          # Apply formatting
 ```
 
-The integration tests use Docker or `MOHA_TEST_MQTT_URL`. **Use an isolated broker** because tests publish retained messages and robot commands.
+No virtual environment activation is needed. CI runs the same tasks. The two Home Assistant versions are mutually exclusive dependency groups in `pyproject.toml`, locked together in `uv.lock`. The minimum-version task uses a separate `.venv-minimum` so it won't change your default environment. After editing dependencies, run `uv lock` and commit both files. The development project version is unrelated to the Marketplace manifest version.
 
-CI also renders synthetic Moha maps with the same parser version as MQTT Vacuum Camera. This catches renderer failures (such as a valid docked map falling back to a gray image) without needing Home Assistant or private maps. To reproduce locally in a Python 3.14 virtual environment:
+For manual testing copy `custom_components/moha` into a test Home Assistant configuration and restart. Do not commit household captures, maps, credentials or robot registries.
 
-```sh
-python -m pip install -r internal/moha/testdata/camera-render-requirements.txt
-MOHA_TEST_CAMERA_PYTHON=python go test -run '^TestValetudoCameraRenderContract$' -count=1 ./internal/moha
-```
+## Release
 
-Update the parser pin when testing against a newer MQTT Vacuum Camera release.
+Merge to `main` first. Merging alone never publishes a release. In **Actions → Release → Run workflow**, select **main** and a bump:
 
-The [fake V50](../internal/moha/fake_robot_test.go) handles reads, writes and cleaning state changes. The fake mower sends status and rejects commands.
+- **beta** previews the next minor: `0.1.0-beta.1`, then `0.1.0-beta.2`, etc. Test on hardware with Marketplace pre-releases enabled.
+- **minor** publishes the next minor stable version (e.g. `0.1.0`), promoting the current beta series if present.
+- **patch** increments the stable patch number. It is blocked while a newer beta is on main to avoid shipping beta changes as a fix.
+- **major** increments the major number and resets minor and patch.
+
+After fetching tags, preview locally with `mise run release:preview` (beta) or `mise run release:preview minor`, `patch` or `major`. Do not edit the manifest version manually. The workflow stages the candidate for tests and Hassfest, runs HACS repository validation, then commits the version and pushes the commit and matching tag atomically. The publishing job needs permission to push to main and create tags and releases. A protected branch or a newer commit on main can prevent the push.
+
+If only GitHub Release creation fails after the tag was pushed, publish **that existing tag** in GitHub Releases with generated notes (mark betas as pre-releases). Do not start a new bump. Review generated notes and put any migration instructions first.
+
+For Marketplace distribution, keep the integration on the public repository’s default branch. The README link adds a custom repository, not a catalog listing. [Marketplace publication guide](https://contributors.home-assistant.io/marketplace/guides/integrations/)

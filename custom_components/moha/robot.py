@@ -1,0 +1,200 @@
+"""Independent state, snapshots, notifications and command ordering per robot."""
+
+import asyncio
+import logging
+import time
+from collections import defaultdict
+from itertools import batched
+
+from homeassistant.exceptions import HomeAssistantError
+
+from . import valetudo
+from .floor import Floor
+from .profile import ACTIONS, BASE, FAN, PROPERTIES, SETTINGS, V50, VOLUME
+from .properties import decode, guard_keys, setting_value
+from .protocol import RPC, compact, properties
+
+_LOGGER = logging.getLogger(__name__)
+PRIORITY = {"pause": 1, "return_to_base": 2, "stop": 3}
+STARTUP_DELAY = 4  # Robots subscribe to /ctrl/ shortly after dev_start.
+
+
+class Robot:
+    def __init__(self, hub, did, model, firmware=""):
+        self.hub = hub
+        self.did = did
+        self.model = model
+        self.vacuum = model.split(".")[1] == "vacuum"
+        self.v50 = model == V50
+        self.fields = PROPERTIES if self.v50 else BASE if self.vacuum else {}
+        self.values = {"firmware": firmware or None}
+        self.rpc = RPC(did, hub.publish)
+        self.floor = Floor(self) if self.v50 else None
+        self.listeners = defaultdict(set)
+        self.revision = defaultdict(int)
+        self.snapshot = None
+        self.command_lock = asyncio.Lock()
+        self.pending = None
+        self.last_locate = -float("inf")
+        self.locating = False
+        self.volume_lock = asyncio.Lock()
+        self.latest_volume = None
+
+    @property
+    def available(self):
+        return self.hub.connected
+
+    def notify(self, key=None):
+        keys = [key] if key else list(self.listeners)
+        if key == "suction_code":
+            keys.append("vacuum")
+        for name in keys:
+            for fn in tuple(self.listeners[name]):
+                fn()
+
+    def connection(self, connected):
+        if not connected:
+            self.pending = self.latest_volume = None
+            self.rpc.disconnect()
+            if self.snapshot:
+                self.snapshot.cancel()
+                self.snapshot = None
+            if self.floor:
+                self.floor.clear()
+        elif self.vacuum:
+            self.start_snapshot()
+            if self.floor:
+                self.floor.changed = True
+                if self.hub.export:
+                    self.hub.spawn(self.announce_camera())
+        self.notify()
+
+    async def announce_camera(self):
+        topic, config = valetudo.camera_source(self.did, self.hub.discovery_prefix)
+        await self.hub.publish(topic, config, retain=True)
+        await self.export("$state", "ready")
+
+    async def export(self, topic, payload):
+        if self.hub.export:
+            await self.hub.publish(f"moha-map/{self.did}/{topic}", payload, retain=True)
+
+    def start_snapshot(self):
+        if self.snapshot is None or self.snapshot.done():
+            self.snapshot = self.hub.spawn(self._snapshot())
+
+    async def _snapshot(self):
+        before = self.revision.copy()
+        await asyncio.sleep(STARTUP_DELAY)
+        for keys in batched(self.fields, 12):
+            try:
+                values = await self.rpc.read(keys)
+            except HomeAssistantError:
+                _LOGGER.debug("Incomplete snapshot for %s", self.did)
+                return
+            for key, raw in values.items():
+                if self.revision[key] == before.get(key, 0):
+                    self.update(key, raw)
+        if (
+            self.floor
+            and self.hub.uploads_enabled
+            and not self.floor.plan
+            and self.hub.uploads.origin()
+        ):
+            try:
+                await self.floor.request(saved=True)
+            except HomeAssistantError:
+                _LOGGER.debug("Saved map request not confirmed")
+
+    def push(self, params, when):
+        for key, raw in properties(params, self.did, push=True).items():
+            if key in self.fields:
+                self.update(key, raw)
+            elif self.floor and key[0] == 6:
+                self.floor.field(key[1], raw, when)
+
+    def update(self, key, raw):
+        value = decode(key, raw)
+        if value is None:
+            return False
+        name = self.fields[key][0]
+        self.revision[key] += 1
+        if self.floor and name == "vacuum":
+            self.floor.activity(value)
+        if self.floor and self.hub.export and name in valetudo.TOPICS:
+            if name == "vacuum":
+                self.hub.spawn(self.export("state", compact({"state": value})))
+            self.hub.spawn(
+                self.export(valetudo.TOPICS[name], valetudo.telemetry(name, value))
+            )
+        if self.values.get(name) != value:
+            self.values[name] = value
+            self.notify(name)
+        return True
+
+    async def locate(self):
+        if not self.vacuum:
+            raise HomeAssistantError("Locate requires a vacuum")
+        now = time.monotonic()
+        if self.locating or now - self.last_locate < 3:
+            return
+        self.last_locate = now
+        self.locating = True
+        try:
+            await self.rpc.action(*ACTIONS["locate"])
+        finally:
+            self.locating = False
+
+    async def command(self, name, params=None):
+        if not self.v50:
+            raise HomeAssistantError("Unsupported model")
+        if self.command_lock.locked():
+            if name not in PRIORITY:
+                raise HomeAssistantError("Another command is in progress")
+            # At most one deferred control; never queue movement starts.
+            if PRIORITY[name] > PRIORITY.get(self.pending, 0):
+                self.pending = name
+            async with self.command_lock:
+                pending, self.pending = self.pending, None
+                if pending:
+                    await self.rpc.action(*ACTIONS[pending])
+            return
+        async with self.command_lock:
+            if name in ACTIONS:
+                await self.rpc.action(*ACTIONS[name])
+            elif name == "clean_spot":
+                await self.floor.localized(spot=True)
+            elif (
+                name == "clean_segment"
+                and isinstance(params, dict)
+                and set(params) <= {"segments", "repeats"}
+            ):
+                await self.floor.localized(
+                    params.get("segments"), params.get("repeats", 1)
+                )
+            elif name in ("request_map", "request_saved_map") and not params:
+                await self.floor.request(name == "request_saved_map")
+            else:
+                raise HomeAssistantError("Unsupported command or parameters")
+
+    async def set(self, key, requested):
+        if not self.v50 or key not in SETTINGS and key not in (VOLUME, FAN):
+            raise HomeAssistantError("Unsupported setting")
+        if key == VOLUME:
+            self.latest_volume = requested
+            async with self.volume_lock:
+                if self.latest_volume is not None:
+                    level, self.latest_volume = self.latest_volume, None
+                    await self._write(key, level)
+            return
+        if self.command_lock.locked():
+            raise HomeAssistantError("Another command is in progress")
+        async with self.command_lock:
+            await self._write(key, requested)
+
+    async def _write(self, key, requested):
+        current = await self.rpc.read(guard_keys(key)) if key in SETTINGS else {}
+        value = setting_value(key, requested, current)
+        before = self.revision[key]
+        readback = await self.rpc.write(key, value)
+        if self.revision[key] == before and not self.update(key, readback):
+            raise HomeAssistantError("Robot did not confirm the requested property")

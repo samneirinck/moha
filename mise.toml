@@ -1,6 +1,32 @@
 [tools]
-go = "1.27.4"
+python = "3.14"
+uv = "0.12.23"
 
-[tasks.dev]
-description = "Run the local development server"
-run = "go run ./cmd/moha"
+[tasks.setup]
+description = "Sync the locked development environment"
+run = "uv sync --locked"
+
+[tasks.test]
+description = "Test with the current Home Assistant version"
+run = "uv run --locked python -m pytest -q"
+
+[tasks."test:minimum"]
+description = "Test with the minimum supported Home Assistant version"
+env = { UV_PROJECT_ENVIRONMENT = ".venv-minimum" }
+run = "uv run --locked --no-group ha-current --group ha-minimum python -m pytest -q"
+
+[tasks.lint]
+description = "Check Python code and formatting"
+run = [
+    "uv run --locked --only-group dev ruff check custom_components scripts tests",
+    "uv run --locked --only-group dev ruff format --check custom_components scripts tests",
+]
+
+[tasks.format]
+description = "Format Python code"
+run = "uv run --locked --only-group dev ruff format custom_components scripts tests"
+
+[tasks."release:preview"]
+description = "Preview the next beta or specify patch, minor, or major"
+usage = 'arg "[bump]" default="beta" { choices "beta" "patch" "minor" "major" }'
+run = 'uv run --locked --no-default-groups python scripts/release.py plan "$usage_bump"'
