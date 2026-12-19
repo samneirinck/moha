@@ -90,20 +90,12 @@ class Robot:
                 values = await self.rpc.read(keys)
             except HomeAssistantError:
                 _LOGGER.debug("Incomplete snapshot for %s", self.did)
-                return
+                break
             for key, raw in values.items():
                 if self.revision[key] == before.get(key, 0):
                     self.update(key, raw)
-        if (
-            self.floor
-            and self.hub.uploads_enabled
-            and not self.floor.plan
-            and self.hub.uploads.origin()
-        ):
-            try:
-                await self.floor.request(saved=True)
-            except HomeAssistantError:
-                _LOGGER.debug("Saved map request not confirmed")
+        if self.floor:
+            await self.floor.request_missing()
 
     def push(self, params, when):
         for key, raw in properties(params, self.did, push=True).items():

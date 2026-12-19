@@ -25,7 +25,7 @@
       },
       "confirm": {
         "title": "Set up Moha",
-        "description": "Robots seen on MQTT: {robots}\n\nNew robots on this broker will appear automatically.\n\nMap uploads use the internal Home Assistant URL and save files locally. MQTT map export shares your floor plan with broker clients and is not needed for the built-in image.",
+        "description": "Robots seen on MQTT: {robots}\n\nNew robots on this broker will appear automatically.\n\nWith uploads enabled, Moha uses a saved map already on disk or asks a supported robot to send one over the local network. In Settings → System → Network, set an internal Home Assistant URL the robot can reach. You can finish setup without a map. MQTT map export shares your floor plan with broker clients and is not needed for the built-in image.",
         "data": {
           "uploads": "Allow robot map uploads to Home Assistant",
           "valetudo": "Also publish maps and status to MQTT (retained)"
@@ -49,7 +49,7 @@
     "step": {
       "init": {
         "title": "Map settings",
-        "description": "Map uploads use the internal Home Assistant URL and save files locally. MQTT map export shares your floor plan with broker clients and is not needed for the built-in image. If you turn export off, keep MQTT connected so Moha can remove retained data.",
+        "description": "Map uploads need an internal Home Assistant URL the robot can reach (Settings → System → Network). Turning uploads off also stops automatic map requests; existing local maps remain available. MQTT map export shares your floor plan with broker clients and is not needed for the built-in image. If you turn export off, keep MQTT connected so Moha can remove retained data.",
         "data": {
           "uploads": "Allow robot map uploads to Home Assistant",
           "valetudo": "Also publish maps and status to MQTT (retained)"

@@ -12,13 +12,15 @@ from aiohttp import web
 from homeassistant.helpers.http import HomeAssistantView
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 
-from .maps import MAX_BYTES
+from .maps import MAX_BYTES, saved_map
 from .protocol import integer
 
 BASE = "/api/moha/uploads"
 
 
 def store(path: Path, raw: bytes):
+    if path.name == "9":
+        saved_map(raw)  # Keep the existing file unless the replacement is usable.
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
         try:
@@ -118,7 +120,10 @@ class UploadView(HomeAssistantView):
                     raise web.HTTPBadRequest()
                 if self._grant(token) is not grant:
                     raise web.HTTPNotFound()
-                await self.hass.async_add_executor_job(store, grant.path, data)
+                try:
+                    await self.hass.async_add_executor_job(store, grant.path, data)
+                except (ValueError, RecursionError) as err:
+                    raise web.HTTPBadRequest(text="Invalid saved map") from err
                 self.grants.pop(token, None)
             except TimeoutError as err:
                 raise web.HTTPRequestTimeout() from err
