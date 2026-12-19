@@ -10,7 +10,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from . import valetudo
 from .floor import Floor
-from .profile import ACTIONS, BASE, FAN, PROPERTIES, SETTINGS, V50, VOLUME
+from .profile import ACTIONS, BASE, FAN, FANS, PROPERTIES, SETTINGS, V50, VOLUME
 from .properties import decode, guard_keys, setting_value
 from .protocol import RPC, compact, properties
 
@@ -43,6 +43,11 @@ class Robot:
     @property
     def available(self):
         return self.hub.connected
+
+    @property
+    def fan_speed(self):
+        code = self.values.get("suction_code")
+        return FANS[code] if code is not None and 0 <= code < len(FANS) else None
 
     def notify(self, key=None):
         keys = [key] if key else list(self.listeners)
