@@ -246,11 +246,16 @@ async def test_manual(hass, monkeypatch):
         in description.format(**flow["description_placeholders"])
     )
     flow_id = flow["flow_id"]
+    assert not flow["data_schema"].schema
+    result = await entries.flow.async_configure(flow_id, {})
+    assert result["step_id"] == "wait"
+    result = await entries.flow.async_configure(flow_id, {"next_step_id": "dns"})
+    assert result["step_id"] == "dns"
     result = await entries.flow.async_configure(flow_id, {"hostname": "8.8.8.8"})
     assert result["errors"] == {"hostname": "dns_public"}
     result = await entries.flow.async_configure(flow_id, {})
     assert result["step_id"] == "wait"
-    result = await entries.flow.async_configure(flow_id, {"retry": False})
+    result = await entries.flow.async_configure(flow_id, {"next_step_id": "confirm"})
     assert result["step_id"] == "confirm"
     result = await entries.flow.async_configure(
         flow_id, {"uploads": False, "valetudo": False}

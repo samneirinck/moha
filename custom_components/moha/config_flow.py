@@ -102,31 +102,25 @@ class MohaFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return await self.async_step_confirm()
 
     async def async_step_user(self, user_input=None):
-        errors = {}
-        if user_input is None:
-            if error := await self._begin():
-                return self.async_abort(reason=error)
-        else:
-            host = user_input.get("hostname", "").strip()
-            if host and (error := await check_dns(host, self.broker[1])):
-                errors["hostname"] = error
-            else:
-                try:
-                    async with asyncio.timeout(PROBE_SECONDS):
-                        await self.ready.wait()
-                except TimeoutError:
-                    pass
-                if not self.found:
-                    return await self.async_step_wait()
-                return await self.async_step_confirm()
+        if user_input is not None:
+            return await self.async_step_retry()
+        if error := await self._begin():
+            return self.async_abort(reason=error)
         return self.async_show_form(
             step_id="user",
             description_placeholders={
                 "setup_url": "https://github.com/samneirinck/moha/blob/main/docs/setup.md"
             },
-            data_schema=probatio.Schema({probatio.Optional("hostname"): str}),
-            errors=errors,
+            data_schema=probatio.Schema({}),
         )
+
+    async def async_step_retry(self, user_input=None):
+        try:
+            async with asyncio.timeout(PROBE_SECONDS):
+                await self.ready.wait()
+        except TimeoutError:
+            return await self.async_step_wait()
+        return await self.async_step_confirm()
 
     async def async_step_confirm(self, user_input=None):
         if user_input is not None:
@@ -154,15 +148,26 @@ class MohaFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_wait(self, user_input=None):
+        return self.async_show_menu(
+            step_id="wait", menu_options=["confirm", "retry", "dns"]
+        )
+
+    async def async_step_dns(self, user_input=None):
+        errors = {}
+        if self.found:
+            return await self.async_step_confirm()
         if user_input is not None:
-            if self.found or not user_input["retry"]:
-                return await self.async_step_confirm()
-            return await self.async_step_user({})
+            host = user_input.get("hostname", "").strip()
+            if not host:
+                return await self.async_step_wait()
+            if error := await check_dns(host, self.broker[1]):
+                errors["hostname"] = error
+            else:
+                return await self.async_step_retry()
         return self.async_show_form(
-            step_id="wait",
-            data_schema=probatio.Schema(
-                {probatio.Required("retry", default=False): bool}
-            ),
+            step_id="dns",
+            data_schema=probatio.Schema({probatio.Optional("hostname"): str}),
+            errors=errors,
         )
 
     async def async_on_create_entry(self, result):

@@ -4,17 +4,23 @@
     "flow_title": "Moha: {name}",
     "step": {
       "user": {
-        "title": "Check your robot connection",
-        "description": "Home Assistant is connected to MQTT. Moha is listening for MOVA and Dreame robots.\n\nPoint the robot’s broker hostname at your local MQTT broker in DNS. Configure a compatible TLS listener (usually 19974 for MOVA or 19973 for Dreame), then restart the robot. [Setup guide]({setup_url})\n\nEnter the hostname the robot normally uses to check DNS from Home Assistant, or leave it blank to skip. Submit to check for robot messages.",
-        "data": {
-          "hostname": "Robot’s broker hostname (optional)"
-        }
+        "title": "Find your robots",
+        "description": "Moha is listening on Home Assistant’s MQTT connection. You don’t need to enter an address or password.\n\nIf you haven’t connected your robot to this broker yet, follow the [Setup guide]({setup_url}) and restart the robot. Continue to check for messages."
       },
       "wait": {
-        "title": "Connected to MQTT, no robot messages yet",
-        "description": "Check the robot’s DNS, TLS listener, certificate chain and broker permissions for /pair/, /query/ and /status/. Restart the robot. A quiet broker alone does not tell us which step failed.\n\nContinue to finish setup and discover robots in the background, or check again now.",
+        "title": "No robot messages yet",
+        "description": "MQTT is connected. You can finish now and Moha will add robots as they come online. If you expected a robot, restart it and try again.",
+        "menu_options": {
+          "confirm": "Continue with background discovery",
+          "retry": "Listen again for five seconds",
+          "dns": "Troubleshoot DNS (optional)"
+        }
+      },
+      "dns": {
+        "title": "Check the robot’s DNS override",
+        "description": "Enter the original MOVA or Dreame server name you redirected in your router’s DNS settings. Do not enter the robot’s IP, your local MQTT address or Home Assistant’s address.\n\nMoha checks where that name points from Home Assistant, then listens again. If you don’t know the name, leave it blank to go back.",
         "data": {
-          "retry": "Listen for another five seconds"
+          "hostname": "Original server name from your DNS override"
         }
       },
       "confirm": {
