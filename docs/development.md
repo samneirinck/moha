@@ -1,5 +1,17 @@
 # Development
 
+## Preview the dashboard card
+
+Open `scripts/preview-card.html` directly in a browser from your local checkout. It loads the real card with mock Home Assistant data, simplified icons and a synthetic floor plan. No server, dependencies or robot required. Try drawing a zone, pause the simulated clean, change the robot state or toggle dark mode. The last service call appears below the card. Tap a setting to cycle its values. Reload to reset the simulation or pick up JavaScript changes.
+
+To test the real map decoder and interactive renderer with a private saved floor, run this from the checkout on the server:
+
+```sh
+.venv/bin/python -m scripts.preview_card --map uploads/<robot-id>/9
+```
+
+Replace `<robot-id>` with the robot's ID. Forward port 8765 over SSH (`ssh -N -L 8765:127.0.0.1:8765 user@server` on your computer) and open `http://localhost:8765`. The map selector switches between the saved snapshot and the synthetic demo. All commands and edits are simulated. The preview serves the rendered floor and room labels to anyone with access to the server's loopback port, without Home Assistant authentication. Use a trusted host, don't expose the port publicly, and stop the process when done. Restart it to load a newer map.
+
 ## Home Assistant integration
 
 Only `custom_components/moha/` is installed. There is no separate runtime or external Python package to release. `hacs.json` declares the minimum Home Assistant version. The single entry owns a hub; each broker robot ID owns a separate device, RPC reply table, command lock, state cache and floor plan.

@@ -12,10 +12,16 @@ from . import valetudo
 from .floor import Floor
 from .profile import ACTIONS, BASE, FAN, FANS, PROPERTIES, SETTINGS, V50, VOLUME
 from .properties import decode, guard_keys, setting_value
-from .protocol import RPC, compact, properties
+from .protocol import RPC, compact, integer, properties
 
 _LOGGER = logging.getLogger(__name__)
 PRIORITY = {"pause": 1, "return_to_base": 2, "stop": 3}
+STATION = {
+    "wash_mop": "2,1",
+    "dry_mop": "3,1",
+    "stop_drying": "3,0",
+    "empty_dust": None,
+}
 STARTUP_DELAY = 4  # Robots subscribe to /ctrl/ shortly after dev_start.
 
 
@@ -158,6 +164,16 @@ class Robot:
         async with self.command_lock:
             if name in ACTIONS:
                 await self.rpc.action(*ACTIONS[name])
+            elif name in STATION and not params:
+                await self._station(name)
+            elif name in (
+                "rename_room",
+                "rotate_map",
+                "clean_zone",
+                "clean_rooms",
+                "request_wifi_map",
+            ) and isinstance(params, dict):
+                await self.floor.map_command(name, params)
             elif name == "clean_spot":
                 await self.floor.localized(spot=True)
             elif (
@@ -172,6 +188,30 @@ class Robot:
                 await self.floor.request(name == "request_saved_map")
             else:
                 raise HomeAssistantError("Unsupported command or parameters")
+
+    async def _station(self, name):
+        keys = [(2, 1), (4, 25), (4, 7), (15, 5)]
+        if name == "empty_dust":
+            keys.append((15, 3))
+        elif name != "stop_drying":
+            keys.append((4, 53))
+        values = await self.rpc.read(keys)
+        if any(not integer(values.get(k)) for k in keys):
+            raise HomeAssistantError("Cannot verify station state")
+        status, dock, task, dust = (values[k] for k in keys[:4])
+        if name == "stop_drying":
+            if dock != 2:
+                raise HomeAssistantError("Mop drying is not active")
+        elif status not in (6, 13) or dock or task or dust:
+            raise HomeAssistantError("Dock the robot and finish active tasks first")
+        elif name == "empty_dust":
+            if values[15, 3] != 1:
+                raise HomeAssistantError("Dust collection is not enabled or is limited")
+            await self.rpc.action(15, 1)
+            return
+        elif values[4, 53] != 0:
+            raise HomeAssistantError("Attach the mop pads first")
+        await self.rpc.action(4, 4, {10: STATION[name]})
 
     async def set(self, key, requested):
         if not self.v50 or key not in SETTINGS and key not in (VOLUME, FAN):

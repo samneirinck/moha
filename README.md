@@ -11,11 +11,35 @@ Run MOVA and Dreame robots locally in **Home Assistant**. Install one custom int
 3. Open **Settings → Devices & services**. Confirm the discovered Moha integration after a robot boots, or [add Moha manually](https://my.home-assistant.io/redirect/config_flow_start/?domain=moha). Manual setup can check DNS and listen for robot messages. You can finish even if the robot is asleep.
 4. Other robots appear automatically when they send a valid message. No need to add the integration again.
 
+## Dashboard card
+
+The optional **Moha** card puts the [floor plan](docs/maps.md), battery, cleaned area, cleaning time and vacuum controls together. Tap rooms to select them, pinch or scroll to zoom, and drag to pan. Tap **Fit** to recenter.
+
+1. After Moha loads, enable **Advanced mode** in your Home Assistant profile. Under **Settings → Dashboards → ⋮ → Resources**, add `/moha/moha-card.js` as a **JavaScript module**. Reload the dashboard.
+2. Add a **Manual** card with your native Moha vacuum (not the MQTT map export):
+
+```yaml
+type: custom:moha-card
+entity: vacuum.your_robot
+# Optional fallback for image-only mode: mapped Home Assistant area IDs
+areas: [kitchen, living_room]
+```
+
+**All** starts a whole-home clean. Tap one or more rooms on the interactive map, or choose them under **Room**, then tap **Clean selected**. Native rooms don't need Home Assistant area mappings. If the interactive view is unavailable, the card falls back to the saved image and optional [mapped Home Assistant areas](docs/controls.md). **Spot** cleans around the idle robot’s current position and requires a fresh map update.
+
+**Layers** toggles room labels, furniture, carpets, restrictions, obstacles and the cleaning trail. Dirt and Wi-Fi overlays require data from the robot. **3D** shows the map at an angle with raised walls and furniture where geometry is available. While cleaning, scrub the current trail and return the slider to **Live** to follow the robot.
+
+Choose **Zone** to switch to a fitted top-down image and drag on the map to draw up to five rectangles. Use **Undo zone** or **Clear zones** before starting. During cleaning, the card shows the percentage reported by the robot. **Edit map** lets you rotate the saved floor plan or rename a room. Both edits change the map on the robot after confirmation.
+
+Tap **CleanGenius** to choose a cleaning routine. Turn it off to see manual mode, suction and mop wetness. The station button shows tank, dust bag and detergent status. When docked, you can wash or dry the mops, stop drying, or empty the dust bin. See the [command requirements](docs/controls.md).
+
+The card finds companion entities on the same device by their default ID suffixes. If you renamed them, set `saved_map`, `battery`, `cleaned_area`, `cleaning_time`, `cleaning_progress`, `dock_status`, `cleaning_mode`, `fan_speed`, `cleangenius`, `mop_wetness`, `fault`, `clean_water_tank_status`, `dirty_water_tank_status`, `dust_bag_status` or `detergent_status` to the corresponding entity ID in the card YAML. For example, `saved_map: image.downstairs_floor`.
+
 ## Robot support
 
 | Robot | What works |
 | --- | --- |
-| MOVA V50 Ultra (`mova.vacuum.r2582a`) | Start, pause, stop, dock, locate, room and spot cleaning, suction, cleaning settings, maintenance sensors and maps |
+| MOVA V50 Ultra (`mova.vacuum.r2582a`) | Start, pause, stop, dock, locate, room, zone and spot cleaning, suction, cleaning settings, maintenance sensors, map rotation, room naming and station controls |
 | Other MOVA and Dreame vacuums | Basic status, battery, firmware and Find robot where supported |
 | MOVA LiDAX 800 Ultra and other mowers | Discovery and firmware only. No mowing commands. |
 
