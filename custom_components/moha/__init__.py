@@ -3,12 +3,15 @@
 from pathlib import Path
 
 from homeassistant.components import mqtt
+from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
+from homeassistant.loader import async_get_integration
+from homeassistant.setup import async_when_setup
 
 from .hub import Hub, broker_key, clear_exports
 from .profile import DOMAIN
@@ -30,14 +33,24 @@ type MohaEntry = ConfigEntry[Hub]
 
 
 async def async_setup(hass: HomeAssistant, config):
+    version = (await async_get_integration(hass, DOMAIN)).version
+    root = f"/moha/{version}"
+    # Keep manual resources from older installs working. The relative floor
+    # import inherits the same release version as the dashboard module.
     await hass.http.async_register_static_paths(
         [
             StaticPathConfig(
-                f"/moha/{name}", str(Path(__file__).with_name(name)), False
+                f"{prefix}/{name}", str(Path(__file__).with_name(name)), False
             )
+            for prefix in (root, "/moha")
             for name in ("moha-card.js", "moha-floor.js")
         ]
     )
+
+    async def register_card(hass: HomeAssistant, _component: str) -> None:
+        add_extra_js_url(hass, f"{root}/moha-card.js")
+
+    async_when_setup(hass, "frontend", register_card)
     hass.http.register_view(SceneView())
     view = hass.data[DOMAIN] = UploadView(hass)
     hass.http.register_view(view)

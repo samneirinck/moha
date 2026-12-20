@@ -7,16 +7,51 @@ const companions = {
   clean_water_tank_status: 'sensor', dirty_water_tank_status: 'sensor',
   dust_bag_status: 'sensor', detergent_status: 'sensor', fault: 'sensor',
 };
-// The simulator preloads this element so it also works directly from file://.
-if (!customElements.get('moha-floor') && window.location.protocol !== 'file:') {
-  import('/moha/moha-floor.js').catch(() => console.warn('Moha: interactive renderer unavailable'));
-}
 const available = state => state && !['unknown', 'unavailable'].includes(state.state);
 
+class MohaCardEditor extends HTMLElement {
+  constructor() {
+    super();
+    const form = this.form = document.createElement('ha-form');
+    form.schema = [
+      { name: 'entity', required: true, selector: { entity: { filter: { domain: 'vacuum', integration: 'moha' } } } },
+      { name: 'name', selector: { text: {} } },
+      { name: 'areas', selector: { area: { multiple: true } } },
+    ];
+    form.computeLabel = field => ({ entity: 'Moha vacuum', name: 'Card name', areas: 'Fallback cleaning areas' })[field.name];
+    form.computeHelper = field => field.name === 'areas'
+      ? 'Optional. Only used when interactive room selection is unavailable.' : '';
+    form.addEventListener('value-changed', event => {
+      event.stopPropagation();
+      const config = { ...this.config };
+      for (const { name } of form.schema) {
+        const value = event.detail.value[name];
+        if (value?.length) config[name] = value;
+        else delete config[name];
+      }
+      this.setConfig(config);
+      this.dispatchEvent(new CustomEvent('config-changed', {
+        detail: { config }, bubbles: true, composed: true,
+      }));
+    });
+    this.attachShadow({ mode: 'open' }).append(form);
+  }
+
+  set hass(value) { this.form.hass = value; }
+
+  setConfig(config) {
+    this.config = config;
+    this.form.data = config;
+  }
+}
+
 class MohaCard extends HTMLElement {
+  static getConfigElement() { return document.createElement('moha-card-editor'); }
+
   static getStubConfig(hass) {
-    return { entity: Object.values(hass.entities).find(e =>
-      e.platform === 'moha' && e.entity_id.startsWith('vacuum.'))?.entity_id || 'vacuum.your_robot' };
+    const robots = Object.values(hass.entities).filter(e =>
+      e.platform === 'moha' && e.entity_id.startsWith('vacuum.') && hass.states[e.entity_id]);
+    return robots.length === 1 ? { entity: robots[0].entity_id } : {};
   }
 
   constructor() {
@@ -73,7 +108,8 @@ class MohaCard extends HTMLElement {
         #primary { flex:1; background:var(--primary-color); color:var(--text-primary-color); font-weight:500; }
         #error { color:var(--error-color); padding:0 16px 16px; }
       </style>
-      <ha-card>
+      <ha-card id="empty" hidden><header>Choose a Moha vacuum to preview this card.</header></ha-card>
+      <ha-card id="card" hidden>
         <header>
           <button id="info"><ha-icon icon="mdi:robot-vacuum"></ha-icon><span><b id="name"></b><small id="status"></small></span></button>
           <button id="edit" aria-label="Edit map" title="Edit map" aria-expanded="false" aria-controls="editor"><ha-icon icon="mdi:map-marker-edit-outline"></ha-icon></button>
@@ -139,8 +175,11 @@ class MohaCard extends HTMLElement {
       this.scope = 'clean_area';
       this.toggleRoom(event.detail);
     });
-    if (!customElements.get('moha-floor')) {
-      customElements.whenDefined('moha-floor').then(() => this.update());
+    // Only dashboards displaying Moha need the renderer. The file:// simulator
+    // preloads it as a classic script instead of importing an ES module.
+    if (!customElements.get('moha-floor') && window.location.protocol !== 'file:') {
+      import('./moha-floor.js').then(() => this.update())
+        .catch(() => console.warn('Moha: interactive renderer unavailable'));
     }
     const img = root.querySelector('img');
     img.onload = () => {
@@ -219,7 +258,7 @@ class MohaCard extends HTMLElement {
   }
 
   setConfig(config) {
-    if (!config.entity?.startsWith('vacuum.')) throw new Error('Choose a vacuum entity');
+    if (config.entity && !config.entity.startsWith('vacuum.')) throw new Error('Choose a vacuum entity');
     if (config.areas != null && (!Array.isArray(config.areas) || config.areas.some(id => typeof id !== 'string' || !id))) {
       throw new Error('areas must be a list of Home Assistant area IDs');
     }
@@ -340,6 +379,9 @@ class MohaCard extends HTMLElement {
   update() {
     const { ha, config, el } = this;
     if (!ha || !config) return;
+    el.empty.hidden = !!config.entity;
+    el.card.hidden = !config.entity;
+    if (!config.entity) return;
     const vacuum = ha.states[config.entity];
     const device = ha.entities[config.entity]?.device_id;
     if (device !== this.device || ha.entities !== this.registry) {
@@ -499,6 +541,11 @@ class MohaCard extends HTMLElement {
   }
 }
 
-customElements.define('moha-card', MohaCard);
+// An older dashboard may still load the unversioned resource as well.
+if (!customElements.get('moha-card-editor')) customElements.define('moha-card-editor', MohaCardEditor);
+if (!customElements.get('moha-card')) customElements.define('moha-card', MohaCard);
 window.customCards ??= [];
-window.customCards.push({ type: 'moha-card', name: 'Moha', description: 'Robot map, cleaning progress and room controls.' });
+if (!window.customCards.some(card => card.type === 'moha-card')) {
+  window.customCards.push({ type: 'moha-card', name: 'Moha', preview: true,
+    description: 'Robot map, cleaning progress and room controls.' });
+}

@@ -384,5 +384,5 @@
       }
     }
   }
-  customElements.define('moha-floor',MohaFloor);
+  if (!customElements.get('moha-floor')) customElements.define('moha-floor',MohaFloor);
 })();
