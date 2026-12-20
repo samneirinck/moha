@@ -15,8 +15,11 @@ Run MOVA and Dreame robots locally in **Home Assistant**. Install one custom int
 
 The optional **Moha** card puts the [floor plan](docs/maps.md), battery, cleaned area, cleaning time and vacuum controls together. Tap rooms to select them, pinch or scroll to zoom, and drag to pan. Tap **Fit** to recenter.
 
-1. After Moha loads, enable **Advanced mode** in your Home Assistant profile. Under **Settings → Dashboards → ⋮ → Resources**, add `/moha/moha-card.js` as a **JavaScript module**. Reload the dashboard.
-2. Add a **Manual** card with your native Moha vacuum (not the MQTT map export):
+Moha registers the card automatically. After installing or updating the integration, restart Home Assistant and reload the dashboard. Choose **Edit dashboard → Add card → Moha**. The editor selects your vacuum if there's only one. Otherwise, choose a robot to see a live preview, then select **Save**.
+
+If you previously added `/moha/moha-card.js` under **Settings → Dashboards → ⋮ → Resources**, you can remove that entry. Existing cards keep working.
+
+For YAML dashboards, use the native Moha vacuum (not the MQTT map export):
 
 ```yaml
 type: custom:moha-card
