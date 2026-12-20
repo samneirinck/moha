@@ -12,6 +12,14 @@ You can also copy a saved map list to `uploads/<robot-id>/9` manually. Moha chec
 
 Live frames provide the robot’s position, active rooms, cleaning zones, reported obstacles and trail. Moha polls while cleaning or returning if live updates stop. Live overlays expire after 25 seconds. Spot cleaning requires an on-map position no more than eight seconds old and an idle or paused vacuum. [Controls](controls.md)
 
+## Interactive card layers
+
+The [Moha card](../README.md#dashboard-card) loads a snapshot through Home Assistant with the same read permissions as the Saved map image. The browser uses the actual room grid for selection. It interpolates between reported robot positions and headings; it does not predict the next route. The trail slider follows the available points, not elapsed time. It is not a permanent history of previous tasks.
+
+The 3D view projects available wall segments and furniture footprints at illustrative heights. **Turn** changes the viewing angle without editing the saved map. Layer switches only change the display, not robot behavior.
+
+**Dirt** shows the latest cleaned/dirty classifications from a local detection frame, not a measured amount of dirt. **Wi-Fi** shows the robot's signal categories, not a live scan by Home Assistant. Try **Layers → Request Wi-Fi map** when no coverage map is available. Firmware may omit either layer; unavailable layers stay disabled. The simulator uses synthetic layers and never contacts the robot.
+
 ## Troubleshoot uploads
 
 Enable debug logging on the Moha integration in Home Assistant and check **Settings → System → Logs**. To capture initial onboarding, set `custom_components.moha` to `debug` in Home Assistant’s `logger` configuration before adding the integration. Debug logs summarize every received MQTT packet on Moha’s subscriptions, including ignored and malformed packets. For a saved map, look for the request, an upload URL request for index `9`, and `Stored upload`. A robot acknowledgement alone does not mean the file arrived.

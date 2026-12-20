@@ -23,5 +23,12 @@ class MapImage(MohaEntity, ImageEntity):
     def image_last_updated(self):
         return self.robot.floor.updated
 
+    @property
+    def extra_state_attributes(self):
+        plan = self.robot.floor.rendered_plan
+        if not plan:
+            return {}
+        return {"map_version": plan.checksum, "rooms": plan.rooms, "angle": plan.angle}
+
     async def async_image(self):
         return self.robot.floor.image

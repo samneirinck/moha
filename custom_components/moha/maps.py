@@ -98,7 +98,7 @@ class Frame:
         )
 
 
-def decode_frame(encoded, saved=False):
+def decode_frame(encoded, saved=False, *, overlay=False):
     if not isinstance(encoded, (bytes, str)) or len(encoded) > MAX_BYTES:
         raise ValueError("Invalid map frame")
     try:
@@ -117,9 +117,9 @@ def decode_frame(encoded, saved=False):
     if not decoder.eof or len(data) < HEADER.size:
         raise ValueError("Truncated or oversized frame")
     stream, seq, kind, x, y, heading, grid, w, h, left, top = HEADER.unpack_from(data)
-    if kind != b"I" and (saved or kind != b"P"):
+    if not overlay and kind != b"I" and (saved or kind != b"P"):
         raise ValueError("Unsupported frame type")
-    if w * h > 4_000_000 or (not w * h and (kind != b"P" or w != h)):
+    if w * h > 4_000_000 or (not w * h and (saved or kind != b"P" or w != h)):
         raise ValueError("Invalid frame dimensions")
     end = HEADER.size + w * h
     if not 0 <= len(data) - end <= 2 << 20:
@@ -164,6 +164,17 @@ class Plan:
     checksum: str
     rooms: dict[str, str]
     cells: Image.Image
+
+    def unproject(self, u, v):
+        """Map image coordinates in ten-thousandths to robot millimetres."""
+        f = self.frame
+        x, y = ((u, 10000 - v), (10000 - v, 10000 - u), (10000 - u, v), (v, u))[
+            self.angle // 90
+        ]
+        return (
+            f.left + round(x * f.width * f.grid / 10000),
+            f.top + round(y * f.height * f.grid / 10000),
+        )
 
     def project(self, point):
         f = self.frame

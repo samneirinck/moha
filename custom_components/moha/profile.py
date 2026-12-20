@@ -13,6 +13,7 @@ BASE = {
 SENSORS = {
     (4, 1): ("work_mode_code", "Work mode code", ""),
     (4, 2): ("cleaning_time", "Cleaning time", "min"),
+    (4, 63): ("cleaning_progress", "Cleaning progress", "%"),
     (4, 3): ("cleaned_area", "Cleaned area", "m²"),
     (4, 4): ("suction_code", "Suction level code", ""),
     (4, 6): ("water_box_status", "Water box status code", ""),

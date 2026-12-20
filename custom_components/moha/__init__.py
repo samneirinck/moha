@@ -1,6 +1,9 @@
 """Local MOVA and Dreame robots via Home Assistant MQTT."""
 
+from pathlib import Path
+
 from homeassistant.components import mqtt
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -9,6 +12,7 @@ from homeassistant.helpers import config_validation as cv
 
 from .hub import Hub, broker_key, clear_exports
 from .profile import DOMAIN
+from .scene import SceneView
 from .uploads import UploadView
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -26,6 +30,15 @@ type MohaEntry = ConfigEntry[Hub]
 
 
 async def async_setup(hass: HomeAssistant, config):
+    await hass.http.async_register_static_paths(
+        [
+            StaticPathConfig(
+                f"/moha/{name}", str(Path(__file__).with_name(name)), False
+            )
+            for name in ("moha-card.js", "moha-floor.js")
+        ]
+    )
+    hass.http.register_view(SceneView())
     view = hass.data[DOMAIN] = UploadView(hass)
     hass.http.register_view(view)
     return True

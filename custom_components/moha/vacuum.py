@@ -92,6 +92,19 @@ class Vacuum(MohaEntity, StateVacuumEntity):
         await self.robot.command("clean_segment", {"segments": segment_ids})
 
     async def async_send_command(self, command, params=None, **kwargs):
-        if command not in ("request_map", "clean_segment"):
-            raise HomeAssistantError("Only request_map and clean_segment are supported")
+        if command not in {
+            "request_map",
+            "request_saved_map",
+            "clean_segment",
+            "clean_zone",
+            "clean_rooms",
+            "request_wifi_map",
+            "rename_room",
+            "rotate_map",
+            "wash_mop",
+            "dry_mop",
+            "stop_drying",
+            "empty_dust",
+        }:
+            raise HomeAssistantError("Unsupported Moha command")
         await self.robot.command(command, params)

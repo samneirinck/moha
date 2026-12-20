@@ -16,7 +16,7 @@ Moha reads settings back after writing them. Wait for the confirmed value before
 
 ### Custom commands
 
-`vacuum.send_command` accepts only `request_map` and `clean_segment`. Example:
+Use `vacuum.send_command` on the native V50 entity. For example:
 
 ```yaml
 action: vacuum.send_command
@@ -30,3 +30,17 @@ data:
 ```
 
 Use room IDs from the current map. Repeats range from 1 to 3.
+
+**Station:** send `wash_mop`, `dry_mop`, `stop_drying` or `empty_dust` without parameters. Moha checks the current robot and station state before sending an action. Start with a docked robot and no active tasks. Washing and drying require attached mop pads. Emptying requires enabled dust collection without a limit or Do Not Disturb block. Stop active drying before starting another operation.
+
+**Map:** `request_map` requests a live frame; `request_saved_map` requests a new saved copy. For the following commands, include the current Saved map image’s `map_version` attribute in `params`. Moha also checks the active version on the robot. Start with the robot idle or docked and no cleaning task in progress.
+
+| Command | Other parameters |
+| --- | --- |
+| `clean_rooms` | `segments`: list of current room IDs, in selection order. The card includes the displayed map version to guard against floor changes. |
+| `request_wifi_map` | No other parameters. Request signal coverage for the active map, if supported. |
+| `clean_zone` | `zones`: 1–5 rectangles, each `[x1, y1, x2, y2]` in ten-thousandths of the displayed image width and height from the top left. Each side must be at least 0.5 m. One pass. |
+| `rename_room` | `segment`: room ID from the image’s `rooms` attribute; `name`: printable text up to 32 UTF-8 bytes. |
+| `rotate_map` | `angle`: absolute counterclockwise rotation of 0, 90, 180 or 270 degrees. |
+
+Room names and rotations are written to the robot. Wait for the saved map to update before another edit. With uploads disabled, [replace the local map manually](maps.md). An acknowledgement alone does not confirm the updated map was received.

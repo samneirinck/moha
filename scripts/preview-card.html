@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moha card preview</title>
+<style>
+  :root { color-scheme:light; --primary-color:#047ebb; --rgb-primary-color:4,126,187;
+    --primary-text-color:#202124; --text-primary-color:white; --secondary-text-color:#56616d;
+    --secondary-background-color:#eff3f7; --card-background-color:white; --divider-color:#dbe2ea; --error-color:#dc4236; }
+  :root.dark { color-scheme:dark; --primary-text-color:#eee; --secondary-text-color:#bdc6d1;
+    --secondary-background-color:#1b222a; --card-background-color:#2d353d; --divider-color:#45515e; }
+  body { margin:20px auto; max-width:440px; padding:0 12px; font:14px system-ui;
+    color:var(--primary-text-color); background:var(--secondary-background-color); }
+  moha-card { display:block; border:1px solid var(--divider-color); border-radius:18px;
+    overflow:hidden; background:var(--card-background-color); }
+  header { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
+  strong { margin-right:auto; } select { font:inherit; padding:6px; }
+  pre { white-space:pre-wrap; overflow-wrap:anywhere; }
+</style>
+<header>
+  <strong>Moha · Simulator</strong>
+  <select id="source" aria-label="Floor plan" hidden><option value="saved">Saved map</option><option value="demo">Demo map</option></select>
+  <select id="activity" aria-label="Robot state">
+    <option>docked</option><option>idle</option><option>cleaning</option><option>paused</option>
+    <option>returning</option><option>error</option><option>unavailable</option>
+  </select>
+  <label><input id="dark" type="checkbox"> Dark</label>
+</header>
+<moha-card></moha-card>
+<p id="notice">Simulated data only. No robot connection. Reload to reset.</p>
+<script type="application/json" id="local-map"><!--LOCAL_MAP--></script>
+<pre id="log" aria-live="polite">Try Zone → drag on the map → Clean zones.</pre>
+<script src="../custom_components/moha/moha-floor.js"></script>
+<script src="../custom_components/moha/moha-card.js"></script>
+<script>
+  // Minimal stand-ins for the HA frontend. The card itself is loaded unchanged.
+  customElements.define('ha-card', class extends HTMLElement {
+    connectedCallback() { this.style.display = 'block'; }
+  });
+  customElements.define('ha-icon', class extends HTMLElement {
+    static observedAttributes = ['icon'];
+    attributeChangedCallback(_, old, icon) {
+      const path = ({
+        'robot-vacuum':'M3 12a9 9 0 1 1 18 0a9 9 0 1 1-18 0 M9 9a3 3 0 1 1 6 0a3 3 0 1 1-6 0 M8 17h8',
+        'map-marker-edit-outline':'M3 21l5-1L21 7 17 3 4 16z M14 6l4 4',
+        'map-marker-radius-outline':'M5 10a7 7 0 0 1 14 0q0 4-7 12Q5 14 5 10 M10 10a2 2 0 1 1 4 0a2 2 0 1 1-4 0',
+        creation:'M11 3L14 10 21 13 14 16 11 22 8 16 2 13 8 10z M19 2v5 M16 4h6',
+        'vacuum-outline':'M5 17L15 4h4 M3 16h10l2 4H2z',fan:'M12 12Q2 3 12 3Q19 3 12 12Q23 3 22 15Q19 21 12 12Q17 23 7 21Q1 17 12 12z',
+        'water-outline':'M12 2Q5 11 5 15a7 7 0 0 0 14 0Q19 11 12 2z',
+        'home-analytics':'M5 3h14v18H5z M9 7h6 M8 21v-7h8v7',
+        'home-import-outline':'M2 11L12 3 22 11 M5 10v11h14V10 M10 21v-7h4v7',
+        stop:'M5 5h14v14H5z',play:'M6 4l13 8-13 8z',pause:'M8 5v14 M16 5v14',
+      })[icon.slice(4)];
+      this.innerHTML = `<svg width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none"><path d="${path}"/></svg>`;
+    }
+  });
+  const card = document.querySelector('moha-card');
+  const activity = document.querySelector('#activity');
+  const log = document.querySelector('#log');
+  const states = {}, entities = {};
+  function entity(id, state, attributes = {}) {
+    entities[id] = { entity_id:id, device_id:'demo', platform:'moha' };
+    return states[id] = { entity_id:id, state, attributes };
+  }
+  const robot = entity('vacuum.demo', 'docked', { friendly_name:'MOVA V50 Ultra', supported_features:32767 });
+  const map = entity('image.demo_saved_map', 'ready', { angle:0, rooms:{1:'Kitchen',2:'Living room',3:'Study'} });
+  const dock = entity('sensor.demo_dock_status', 'idle');
+  const progress = entity('sensor.demo_cleaning_progress', '38', { unit:'%' });
+  const fault = entity('sensor.demo_fault', 'Check the wheels', { raw_code:0 });
+  for (const [key, value] of Object.entries({battery:'84%',cleaning_time:'18 min',cleaned_area:'24 m²',
+    clean_water_tank_status:'Installed',dirty_water_tank_status:'Installed',dust_bag_status:'Installed',detergent_status:'Installed'})) {
+    entity('sensor.demo_' + key, value);
+  }
+  for (const [key, options] of Object.entries({cleangenius:['Off','Routine cleaning','Deep cleaning'],
+    cleaning_mode:['Vacuum and mop','Vacuum','Mop'],fan_speed:['Standard','Strong','Turbo','Quiet'],mop_wetness:['Moist','Wet','Slightly dry']})) {
+    entity('select.demo_' + key, options[0], { options });
+  }
+  const embedded = document.querySelector('#local-map').textContent;
+  const saved = embedded.startsWith('{') ? JSON.parse(embedded) : null;
+  const source = document.querySelector('#source');
+  source.hidden = !saved;
+  let usingSaved, layers;
+  function demoLayers() {
+    // Same floor as the image fallback. Synthetic values only; no household map.
+    const cells = new Uint8Array(40000), dirt = new Uint8Array(40000), wifi = new Uint8Array(40000);
+    const rad = map.attributes.angle * Math.PI / 180;
+    function project([x,y]) {
+      const a=x-200, b=y-200;
+      return [(200+a*Math.cos(rad)+b*Math.sin(rad))*25,(200-a*Math.sin(rad)+b*Math.cos(rad))*25];
+    }
+    for (let x=23;x<378;x+=2) for (let y=63;y<332;y+=2) {
+      const [u,v] = project([x,y]);
+      const i = Math.floor(u/50) + 200*Math.floor(v/50);
+      cells[i] = Math.abs(x-200)<3 || x<200 && Math.abs(y-185)<3 || x<26 || x>374 || y<66 || y>328 ? 255 : x>200 ? 2 : y<185 ? 1 : 3;
+      dirt[i] = Math.hypot(x-88,y-108)<25 || Math.hypot(x-252,y-245)<38 || Math.hypot(x-124,y-280)<16 ? 2 : 1;
+      wifi[i] = Math.max(10,14-Math.floor(Math.hypot(x-300,y-140)/76));
+    }
+    const walls = [[[22,62],[378,62]],[[378,62],[378,332]],[[22,62],[22,332]],[[22,332],[378,332]],
+      [[200,62],[200,142]],[[200,170],[200,248]],[[200,282],[200,332]],[[22,185],[200,185]]].map(pair=>pair.map(project));
+    const furniture = [[61,85,58,22],[328,108,52,30],[350,235,26,88],[79,297,74,36]].map(([x,y,w,h])=>[...project([x,y]),w*25,h*25,-map.attributes.angle,1]);
+    const shapes = [['charger_location',[[363,170]]],['carpet',[[237,210],[321,210],[321,300],[237,300]]],
+      ['obstacle',[[117,86]]],['obstacle',[[327,146]]],['no_go_area',[[26,215],[62,215],[62,250],[26,250]]],
+      ['virtual_wall',[[140,305],[195,305]]]].map(([kind,pts])=>[kind,pts.map(project)]);
+    const path = [[363,170],[335,170]];
+    for(let i=0;i<8;i++) path.push([325-i*15,i%2 ? 300:180],[325-i*15,i%2 ? 180:300]);
+    path.push([220,156],[175,156],[175,98],[147,98],[147,166],[80,166]);
+    return {version:map.attributes.map_version,rooms:map.attributes.rooms,width:200,height:200,grid:50,
+      cells,dirt,wifi,walls,furniture,shapes,path:path.map(project)};
+  }
+  function demoScene() {
+    const {path,...scene} = layers;
+    const running = ['cleaning','paused','returning'].includes(robot.state);
+    const i = running ? 1 + Number(progress.state)/100*(path.length-2) : 0;
+    const a=path[Math.floor(i)], b=path[Math.min(path.length-1,Math.floor(i)+1)];
+    const pose=a.map((n,j)=>n+(b[j]-n)*(i%1));
+    scene.shapes = [...scene.shapes,['robot_position',[pose]]];
+    if (running) scene.shapes.push(['path',[...path.slice(0,Math.floor(i)+1),pose]]);
+    scene.heading = Math.atan2(b[1]-a[1],b[0]-a[0])*180/Math.PI;
+    return scene;
+  }
+  function renderMap() {
+    const { angle, rooms } = map.attributes;
+    if (usingSaved) {
+      const view = saved.views[angle];
+      map.attributes.entity_picture = 'data:image/png;base64,' + view.png + '#preview';
+      map.attributes.map_version = 'saved-' + performance.now();
+      layers = { ...view.scene, version:map.attributes.map_version, rooms };
+      map.last_updated = map.attributes.map_version;
+      return;
+    }
+    const labels = [[104,99],[296,155],[104,222]].map(([x,y],i) => {
+      const name = rooms[i+1].replaceAll('&','&amp;').replaceAll('<','&lt;');
+      return `<text x="${x}" y="${y}" transform="rotate(${angle} ${x} ${y})">${name}</text>`;
+    }).join('');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">
+      <g transform="rotate(${-angle} 200 200) translate(0 40)" stroke="#34495e" stroke-width="5">
+        <path fill="#86c1ef" d="M22 22H200V145H22Z"/><path fill="#99d4ab" d="M22 145H200V292H22Z"/>
+        <path fill="#f9c389" d="M200 22H378V292H200Z"/><circle cx="255" cy="235" r="13" fill="white"/>
+        <g stroke="none" font-family="sans-serif" font-size="15" text-anchor="middle" fill="#203247">${labels}</g>
+      </g></svg>`;
+    map.attributes.entity_picture = 'data:image/svg+xml,' + encodeURIComponent(svg) + '#preview';
+    map.attributes.map_version = map.last_updated = String(Date.now());
+    layers = demoLayers();
+  }
+  function update() {
+    robot.state = activity.value;
+    if (!usingSaved) map.last_updated = String(performance.now());
+    fault.attributes.raw_code = robot.state === 'error' ? 1 : 0;
+    card.hass = hass;
+  }
+  const hass = {
+    states, entities, areas:{ kitchen:{name:'Kitchen'}, living:{name:'Living room'}, study:{name:'Study'} },
+    callApi: async () => usingSaved ? layers : demoScene(),
+    formatEntityState: s => s.state + (s.attributes.unit || ''),
+    async callService(domain, service, data) {
+      log.textContent = `${domain}.${service}\n` + JSON.stringify(data, null, 2);
+      const action = data.command || service;
+      if (['start','clean_area','clean_rooms','clean_zone','clean_spot'].includes(action)) activity.value = 'cleaning';
+      if (action === 'pause') activity.value = 'paused';
+      if (action === 'stop') activity.value = 'idle';
+      if (action === 'return_to_base') activity.value = 'docked';
+      if (action === 'dry_mop') dock.state = 'drying';
+      if (action === 'stop_drying') dock.state = 'idle';
+      if (action === 'rotate_map') map.attributes.angle = data.params.angle;
+      if (action === 'rename_room') map.attributes.rooms[data.params.segment] = data.params.name;
+      if (['rotate_map','rename_room','request_saved_map'].includes(action)) renderMap();
+      update();
+    },
+  };
+  card.addEventListener('hass-more-info', event => {
+    const state = states[event.detail.entityId];
+    const options = state.attributes.options;
+    if (options) state.state = options[(options.indexOf(state.state)+1) % options.length];
+    log.textContent = state.entity_id + ': ' + state.state + (options ? ' (tap again to cycle)' : '');
+    update();
+  });
+  document.querySelector('#dark').onchange = e => document.documentElement.classList.toggle('dark', e.target.checked);
+  activity.onchange = update;
+  function changeFloor() {
+    usingSaved = saved && source.value === 'saved';
+    const angle = usingSaved ? saved.angle : 0;
+    const rooms = usingSaved ? {...saved.views[angle].scene.rooms} : {1:'Kitchen',2:'Living room',3:'Study'};
+    map.attributes = {angle, rooms};
+    document.querySelector('#notice').textContent = usingSaved
+      ? 'Real saved floor plan. Status and controls are simulated; no live trail or robot connection. Edits are temporary.'
+      : 'Synthetic floor plan and telemetry. No robot connection. Reload to reset.';
+    log.textContent = usingSaved ? 'Tap a room, or try 3D. Switch to Demo map for sample trails and heatmaps.' : 'Try Zone → drag on the map → Clean zones.';
+    renderMap();
+    card.setConfig({entity:'vacuum.demo', areas:usingSaved ? [] : Object.keys(hass.areas)});
+    update();
+  }
+  source.onchange = changeFloor;
+  changeFloor();
+  setInterval(() => {
+    if (robot.state !== 'cleaning') return;
+    progress.state = String((Number(progress.state)+1) % 101);
+    update();
+  }, 1500);
+</script>
+</html>

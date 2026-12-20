@@ -5,6 +5,7 @@ import logging
 import re
 import stat
 import time
+from base64 import b64encode
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -49,12 +50,68 @@ def parse_rooms(rooms, repeats, plan):
     return ids
 
 
+def zone_bounds(plan, zones):
+    if not isinstance(zones, list) or not 1 <= len(zones) <= 5:
+        raise HomeAssistantError("Draw between one and five zones")
+    result = []
+    for rect in zones:
+        if (
+            not isinstance(rect, list)
+            or len(rect) != 4
+            or not all(integer(n, 10000) for n in rect)
+        ):
+            raise HomeAssistantError("Invalid zone coordinates")
+        x1, y1 = plan.unproject(*rect[:2])
+        x2, y2 = plan.unproject(*rect[2:])
+        if min(abs(x2 - x1), abs(y2 - y1)) < 500 or any(
+            not -32768 <= n < 32767 for n in (x1, y1, x2, y2)
+        ):
+            raise HomeAssistantError(
+                "Draw a zone at least 0.5 m wide and high within the map"
+            )
+        result.append([min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)])
+    return result
+
+
+def map_edit(plan, name, params):
+    floor = plan.frame.floor
+    if name == "rotate_map" and set(params) == {"map_version", "angle"}:
+        angle = params["angle"]
+        if integer(angle, 270) and angle % 90 == 0:
+            return {"smra": {str(floor): {"ra": angle}}}
+    if name == "rename_room" and set(params) == {"map_version", "segment", "name"}:
+        segment = parse_rooms([params["segment"]], 1, plan)[0]
+        label = params["name"]
+        if (
+            isinstance(label, str)
+            and label.isprintable()
+            and 0 < len(label.strip().encode()) <= 32
+        ):
+            info = maps.segment_info(plan.frame, segment)
+            index = info.get("index", 0)
+            room = {
+                "type": 0,
+                "index": index if integer(index, 999) else 0,
+                "name": b64encode(label.strip().encode()).decode(),
+            }
+            if integer(info.get("roomID")):
+                room["roomID"] = info["roomID"]
+            return {"nsr": {str(segment): room}, "mapid": floor}
+    raise HomeAssistantError(
+        "Choose a valid rotation or room name (up to 32 UTF-8 bytes)"
+    )
+
+
 class Floor:
     def __init__(self, robot):
         self.robot = robot
         self.hub = robot.hub
         self.directory = Path(self.hub.hass.config.path("uploads", robot.did))
         self.plan = None
+        self.rendered_plan = None
+        self.snapshot = self.scene = None
+        self.scene_lock = asyncio.Lock()
+        self.wifi = self.dirt = None
         self.image = None
         self.updated = None
         self.version = None
@@ -87,13 +144,66 @@ class Floor:
             self.trail = maps.Trail()
             self.changed = True
 
-    async def localized(self, rooms=None, repeats=1, *, spot=False):
+    async def map_command(self, name, params):
         plan = self.plan
-        if not plan:
-            raise HomeAssistantError("Request a saved map first")
-        if not spot:
-            ids = parse_rooms(rooms, repeats, plan)
-        values = await self.robot.rpc.read([(6, 8), FAN, WETNESS])
+        if not plan or params.get("map_version") != plan.checksum:
+            raise HomeAssistantError("Map changed. Refresh the saved map and try again")
+        if name == "request_wifi_map" and set(params) == {"map_version"}:
+            await self._verified_read(plan, [])
+            result = await self.robot.rpc.action(6, 4)
+            fields = result.get("out")
+            encoded = (
+                next(
+                    (
+                        field.get("value")
+                        for field in fields
+                        if isinstance(field, dict) and field.get("piid") == 15
+                    ),
+                    None,
+                )
+                if isinstance(fields, list)
+                else None
+            )
+            if not encoded:
+                encoded = (await self._verified_read(plan, [(6, 15)])).get((6, 15))
+            if plan is self.plan and isinstance(encoded, str) and encoded:
+                self.field(15, encoded, time.monotonic())
+            return
+        if name == "clean_rooms" and set(params) == {"segments", "map_version"}:
+            await self.localized(params["segments"])
+            return
+        if name == "clean_zone":
+            if set(params) != {"map_version", "zones"}:
+                raise HomeAssistantError("Specify zones and map_version")
+            zones = zone_bounds(plan, params["zones"])
+            await self.localized(zones=zones)
+            return
+        edit = map_edit(plan, name, params)
+        values = await self._verified_read(plan, [(2, 1), (4, 7), (4, 25)])
+        if values.get((2, 1)) not in (2, 6, 13) or not all(
+            integer(values.get(k), 0) for k in ((4, 7), (4, 25))
+        ):
+            raise HomeAssistantError(
+                "Finish cleaning and station tasks before editing the map"
+            )
+        result = await self.robot.rpc.action(6, 2, {4: compact(edit)})
+        for item in result.get("out") or []:
+            if (
+                isinstance(item, dict)
+                and item.get("piid") == 6
+                and item.get("value") != 0
+            ):
+                raise HomeAssistantError("Robot rejected the map edit")
+        if self.hub.uploads_enabled and self.hub.uploads.origin():
+            try:
+                await self.request(saved=True)
+            except HomeAssistantError:
+                raise HomeAssistantError(
+                    "Edit sent. Refresh the saved map to check it"
+                ) from None
+
+    async def _verified_read(self, plan, keys):
+        values = await self.robot.rpc.read([(6, 8), *keys])
         ref = unpack(values.get((6, 8)))
         checksum = ref.get("md5") if isinstance(ref, dict) else None
         if (
@@ -104,11 +214,33 @@ class Floor:
             raise HomeAssistantError(
                 "Active map does not match the saved copy. Refresh the saved map"
             )
+        return values
+
+    async def localized(self, rooms=None, repeats=1, *, spot=False, zones=None):
+        plan = self.plan
+        if not plan:
+            raise HomeAssistantError("Request a saved map first")
+        if not spot and zones is None:
+            ids = parse_rooms(rooms, repeats, plan)
+        keys = [FAN, WETNESS]
+        if zones is not None:
+            keys.extend([(2, 1), (4, 7)])
+        values = await self._verified_read(plan, keys)
         suction = maps.number(values.get(FAN))
         if not integer(suction, 3):
             suction = 1
         wet = maps.number(values.get(WETNESS))
         water = 1 if integer(wet, 5) else 3 if wet and wet > 26 else 2
+        if zones is not None:
+            if values.get((2, 1)) not in (2, 6, 13) or not integer(
+                values.get((4, 7)), 0
+            ):
+                raise HomeAssistantError(
+                    "Finish the current task before starting a zone"
+                )
+            areas = [rect + [1, suction, water] for rect in zones]
+            await self.robot.rpc.action(4, 1, {1: 19, 10: compact({"areas": areas})})
+            return
         if spot:
             if (
                 self.robot.values.get("vacuum") not in ("idle", "paused")
@@ -171,7 +303,10 @@ class Floor:
             or when < max(self.at, self.cleared, self.ref_at)
         ):
             return
-        if piid == 1:
+        if piid == 15 and self.plan and len(value) <= maps.MAX_BYTES:
+            self.wifi = value
+            self.changed = True
+        elif piid == 1:
             self.hub.spawn(self.accept(value, when))
         elif piid == 3 and re.fullmatch(
             rf"ali_dreame/[^/]*/{self.robot.did}/[0-7]", value
@@ -193,6 +328,11 @@ class Floor:
             self.trail_floor = live.floor
         if self.robot.values.get("vacuum") not in ("idle", "docked", "error"):
             self.trail.observe(live)
+        if self.plan and live.floor == self.plan.frame.floor:
+            for field, attr in (("decmap", "dirt"), ("whm", "wifi")):
+                layer = live.meta.get(field)
+                if isinstance(layer, str) and layer:
+                    setattr(self, attr, layer)
         self.live, self.at = live, when
         self.changed = True
 
@@ -201,6 +341,7 @@ class Floor:
         version, raw = await run(read_changed, self.directory / "9", self.version)
         if version != self.version:
             self.version = version
+            self.wifi = self.dirt = None
             self.plan = None
             self.changed = True
             if raw is not None:
@@ -258,6 +399,9 @@ class Floor:
         args = (self.plan, live, self.trail.runs.copy())
         run = self.hub.hass.async_add_executor_job
         self.image = await run(maps.render, *args) if self.plan else None
+        self.rendered_plan = self.plan if self.image else None
+        self.snapshot = (*args, self.wifi, self.dirt) if self.image else None
+        self.scene = None
         self.updated = datetime.now(UTC) if self.image else None
         self.robot.notify("saved_map")
         if self.hub.export and self.robot.available:

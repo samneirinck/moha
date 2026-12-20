@@ -228,6 +228,9 @@ async def test_live(hass, tmp_path, caplog):
     assert [item["index"] for item in urls] == [8, 9]
     url = urls[1]["url"]
     async with aiohttp.ClientSession() as session:
+        async with session.get(f"{hass.config.internal_url}/moha/moha-card.js") as card:
+            assert card.status == 200
+            assert "customElements.define('moha-card'" in await card.text()
         raw = saved()
         async with session.put(url, data=raw) as response:
             assert response.status == 200
