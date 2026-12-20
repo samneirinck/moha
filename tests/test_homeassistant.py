@@ -18,7 +18,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from custom_components.moha import config_flow
-from custom_components.moha.profile import V50
+from custom_components.moha.profile import FAN, V50
 
 from .test_maps import saved
 
@@ -112,6 +112,7 @@ async def test_live(hass, tmp_path, caplog):
     caplog.set_level("DEBUG", logger="custom_components.moha")
     replies = asyncio.Queue()
     requests = []
+    fan_speeds = {}
 
     @core.callback
     def reply(msg):
@@ -137,10 +138,14 @@ async def test_live(hass, tmp_path, caplog):
             result = {"code": 0}
         else:
             assert 0 < len(request["params"]) <= 12
-            result = [
-                p | {"code": 0, "value": 65 if p["siid"] == 7 else 0}
-                for p in request["params"]
-            ]
+            result = []
+            for p in request["params"]:
+                value = 65 if p["siid"] == 7 else 0
+                if (p["siid"], p["piid"]) == FAN:
+                    if request["method"] == "set_properties":
+                        fan_speeds[p["did"]] = p["value"]
+                    value = fan_speeds.get(p["did"], 0)
+                result.append(p | {"code": 0, "value": value})
         await mqtt.async_publish(
             hass,
             f"/recv/{request['did']}/device",
@@ -203,6 +208,20 @@ async def test_live(hass, tmp_path, caplog):
         "number", "set_value", {"entity_id": speaker, "value": 70}, blocking=True
     )
     assert float(hass.states.get(speaker).state) == 65  # confirmed, not optimistic
+    fan = entity(hass, "select", 123, "fan_speed")
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": fan, "option": "turbo"}, blocking=True
+    )
+    assert fan_speeds["123"] == 3
+    assert hass.states.get(fan).state == "turbo"
+    assert hass.states.get(first).attributes["fan_speed"] == "turbo"
+    await hass.services.async_call(
+        "vacuum",
+        "set_fan_speed",
+        {"entity_id": first, "fan_speed": "quiet"},
+        blocking=True,
+    )
+    assert hass.states.get(fan).state == "quiet"
     topic, body = await asyncio.wait_for(replies.get(), 6)
     assert topic == "/result/456/"
     urls = body["result"]["urls"]
@@ -301,6 +320,7 @@ async def test_manual(hass, monkeypatch):
     await until(lambda: entity(hass, "sensor", 789, "battery"))
     assert hass.states.get(entity(hass, "sensor", 789, "battery")).state == "40"
     assert not entity(hass, "number", 789, "speaker_volume")
+    assert not entity(hass, "select", 789, "fan_speed")
     await send(
         hass, 789, "properties_changed", [{"siid": 3, "piid": 1, "value": 15}], V50
     )

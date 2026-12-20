@@ -5,6 +5,7 @@ Vacuums report battery, activity, faults, charging and dock state. **Find Robot*
 ## V50 Ultra
 
 - **Vacuum:** start, pause, stop, return to base, locate and set fan speed.
+- **Fan speed:** a separate dropdown on the robot’s device for quiet, standard, strong or turbo. It stays in sync with the native vacuum’s fan speed.
 - **Room and spot cleaning:** require a [current map](maps.md). Spot cleaning also needs a fresh on-map position while idle or paused.
 - **Cleaning mode:** vacuum, mop, both, or mop after vacuuming. Stop active tasks and disable CleanGenius and customized room cleaning before switching.
 - **Settings:** volume, child lock, carpet preferences, mop wetness, drying, detergent, charging limit and more. The Do Not Disturb toggle affects only the first existing period.

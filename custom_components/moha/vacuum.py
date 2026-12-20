@@ -60,8 +60,7 @@ class Vacuum(MohaEntity, StateVacuumEntity):
 
     @property
     def fan_speed(self):
-        n = self.robot.values.get("suction_code")
-        return FANS[n] if n is not None and 0 <= n < len(FANS) else None
+        return self.robot.fan_speed
 
     async def async_start(self):
         await self.robot.command("start")
