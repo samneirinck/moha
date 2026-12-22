@@ -3,10 +3,10 @@
 import uuid
 import zlib
 from collections import defaultdict
-from itertools import groupby
+from itertools import groupby, islice
 
 from .labels import FAULTS
-from .maps import entries, geometry, number, segment_info
+from .maps import entries, geometry, number, orient_grid, packed_cells, segment_info
 from .protocol import compact, integer
 
 TOPICS = {
@@ -130,6 +130,61 @@ def layers(plan, px, active):
         }
 
 
+def carpet_rectangles(plan):
+    """Coalesce carpet-marked floor cells into rectangles in display grid order."""
+    frame = plan.frame
+    mask, flag = (
+        (3, 3)
+        if frame.meta.get("fsm") == 1
+        else (128, 128)
+        if packed_cells(frame.meta)
+        else (64, 64)
+    )
+    flags = frame.pixels.translate(bytes((p & mask) == flag for p in range(256)))
+    if b"\x01" not in flags:
+        return
+    flags = orient_grid(flags, frame.width, frame.height, plan.angle).tobytes()
+    # Use the filtered grid so walls and hidden rooms cannot contribute pixels.
+    visible = plan.cells.tobytes().translate(bytes(0 < p < 255 for p in range(256)))
+    width, height = plan.cells.size
+    open_runs = {}
+    for y in range(height):
+        start = y * width
+        row = (
+            a & b
+            for a, b in zip(
+                flags[start : start + width], visible[start : start + width]
+            )
+        )
+        next_runs = {}
+        x = 0
+        for carpet, cells in groupby(row):
+            end = x + sum(1 for _ in cells)
+            if carpet:
+                span = (x, end)
+                next_runs[span] = open_runs.pop(span, y)
+            x = end
+        for (x0, x1), y0 in open_runs.items():
+            yield x0, y0, x1, y
+        open_runs = next_runs
+    for (x0, x1), y0 in open_runs.items():
+        yield x0, y0, x1, height
+
+
+def carpet_entities(plan, px):
+    # MQTT Vacuum Camera draws carpet PolygonMapEntity objects, not a raster layer.
+    # Bound entity growth on highly fragmented grids.
+    for x0, y0, x1, y1 in islice(carpet_rectangles(plan), 4096):
+        left, top, right, bottom = x0 * px, y0 * px, x1 * px - 1, y1 * px - 1
+        if left < right and top < bottom:
+            yield {
+                "__class": "PolygonMapEntity",
+                "type": "carpet",
+                "points": [left, top, right, top, right, bottom, left, bottom],
+                "metaData": {},
+            }
+
+
 def encode(plan, live, trail):
     px, rem = divmod(plan.frame.grid, 10)
     w, h = (s * px for s in plan.cells.size)
@@ -139,7 +194,7 @@ def encode(plan, live, trail):
         {number(row[0]) for row in entries(live.meta, "sa") if row} if live else set()
     )
     parts = list(layers(plan, px, active))
-    entities = []
+    entities = list(carpet_entities(plan, px))
     for kind, coords in geometry(plan, live, trail):
         label = {"path": "Path", "virtual_wall": "Line"}.get(
             kind, "Point" if len(coords) == 1 else "Polygon"
