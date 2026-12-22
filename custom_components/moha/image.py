@@ -28,7 +28,7 @@ class MapImage(MohaEntity, ImageEntity):
         plan = self.robot.floor.rendered_plan
         if not plan:
             return {}
-        return {"map_version": plan.checksum, "rooms": plan.rooms, "angle": plan.angle}
+        return {"map_version": plan.version, "rooms": plan.rooms, "angle": plan.angle}
 
     async def async_image(self):
         return self.robot.floor.image

@@ -52,7 +52,11 @@
         "description": "Map uploads need an internal Home Assistant URL the robot can reach (Settings → System → Network). Turning uploads off also stops automatic map requests; existing local maps remain available. MQTT map export shares your floor plan with broker clients and is not needed for the built-in image. If you turn export off, keep MQTT connected so Moha can remove retained data.",
         "data": {
           "uploads": "Allow robot map uploads to Home Assistant",
-          "valetudo": "Also publish maps and status to MQTT (retained)"
+          "valetudo": "Also publish maps and status to MQTT (retained)",
+          "hidden_rooms": "Hidden rooms"
+        },
+        "data_description": {
+          "hidden_rooms": "Hide rooms from Moha’s card, saved map, room list and MQTT map export. Entries show robot / floor / room IDs. This does not change whole-home cleaning, create no-go zones or filter the robot’s own MQTT messages."
         }
       }
     }

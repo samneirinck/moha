@@ -80,10 +80,12 @@ def heat(plan, encoded, wifi):
             (f.top - data.top) / data.grid,
         ),
     ).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
-    if not aligned.getbbox():
-        return None
     if plan.angle:
         aligned = aligned.transpose(getattr(Image.Transpose, f"ROTATE_{plan.angle}"))
+    if plan.mask is not None:
+        aligned.paste(0, (0, 0, *aligned.size), plan.mask)
+    if not aligned.getbbox():
+        return None
     return pack(aligned.tobytes())
 
 
@@ -97,7 +99,14 @@ def furniture(plan):
         if len(row) < 10 or not all(bounded(row[i]) for i in (1, 3, 4, 6, 7, 9)):
             continue
         center = plan.project(row[6:8])
-        if center and row[3] and row[4] and 1 <= row[1] <= 25:
+        if (
+            center
+            and row[3]
+            and row[4]
+            and 1 <= row[1] <= 25
+            and str(row[2]) not in plan.hidden
+            and plan.visible(center)
+        ):
             yield [*center, abs(row[3]), abs(row[4]), -row[9] - plan.angle, row[1]]
 
 
@@ -110,7 +119,9 @@ def walls(plan):
     if not isinstance(rooms, list):
         return
     for room in rooms[:64]:
-        items = room.get("walls") if isinstance(room, dict) else None
+        if not isinstance(room, dict) or str(room.get("room_id")) in plan.hidden:
+            continue
+        items = room.get("walls")
         if not isinstance(items, list):
             continue
         for wall in items[:128]:
@@ -122,17 +133,21 @@ def walls(plan):
             ]
             if all(map(bounded, coords)):
                 a, b = plan.project(coords[:2]), plan.project(coords[2:])
-                if a and b and a != b:
+                if a and b and a != b and plan.visible(a, b):
                     yield [a, b]
 
 
 def encode(plan, live, trail, wifi, dirt):
     f = plan.frame
     shapes = list(maps.geometry(plan, live, trail))
-    heading = -(live.pose[2] + plan.angle) if f.contains(live) else None
+    heading = (
+        -(live.pose[2] + plan.angle)
+        if any(kind == "robot_position" for kind, _ in shapes)
+        else None
+    )
     return json.dumps(
         {
-            "version": plan.checksum,
+            "version": plan.version,
             "width": plan.cells.width,
             "height": plan.cells.height,
             "grid": f.grid,

@@ -5,6 +5,7 @@ import json
 import shutil
 import socket
 import subprocess
+import zlib
 from pathlib import Path
 from types import MappingProxyType
 
@@ -255,7 +256,9 @@ async def test_live(hass, tmp_path, caplog):
     await hass.async_block_till_done()
     assert set(entry.runtime_data.robots) == {"123", "456", "-7"}
     assert len(hass.states.async_all("vacuum")) == 2
+    await until(lambda: entry.runtime_data.robots["456"].floor.rooms)
     options = await entries.options.async_init(entry.entry_id)
+    assert "hidden_rooms" in options["data_schema"].schema
     await entries.options.async_configure(
         options["flow_id"], {"uploads": False, "valetudo": True}
     )
@@ -264,9 +267,37 @@ async def test_live(hass, tmp_path, caplog):
         lambda: er.async_get(hass).async_get_entity_id("vacuum", "mqtt", "moha_map_456")
     )
     assert entry.runtime_data.export
+    published = {}
+
+    @core.callback
+    def capture(msg):
+        published[msg.topic.rsplit("/", 1)[1]] = msg.payload
+
+    off_map = await mqtt.async_subscribe(
+        hass, "moha-map/456/MapData/+", capture, encoding=None
+    )
+    await until(lambda: published.get("map-data") and published.get("segments"))
+    assert json.loads(published["segments"]) == {"1": "Study", "2": "Kitchen"}
+    assert b"Study" in zlib.decompress(published["map-data"])
     options = await entries.options.async_init(entry.entry_id)
     await entries.options.async_configure(
-        options["flow_id"], {"uploads": False, "valetudo": False}
+        options["flow_id"],
+        {"uploads": False, "valetudo": True, "hidden_rooms": ["456:5:1"]},
+    )
+    await hass.async_block_till_done()
+    await until(
+        lambda: (
+            published.get("segments")
+            and json.loads(published["segments"]) == {"2": "Kitchen"}
+            and published.get("map-data")
+            and b"Study" not in zlib.decompress(published["map-data"])
+        )
+    )
+    assert entry.runtime_data.robots["456"].floor.rooms == {"2": "Kitchen"}
+    off_map()
+    options = await entries.options.async_init(entry.entry_id)
+    await entries.options.async_configure(
+        options["flow_id"], {"uploads": False, "valetudo": False, "hidden_rooms": []}
     )
     await hass.async_block_till_done()
     await until(
@@ -274,6 +305,7 @@ async def test_live(hass, tmp_path, caplog):
             not er.async_get(hass).async_get_entity_id("vacuum", "mqtt", "moha_map_456")
         )
     )
+    await until(lambda: "1" in entry.runtime_data.robots["456"].floor.rooms)
     assert await entries.async_unload(entry.entry_id)
     off_reply()
     off_robot()

@@ -71,9 +71,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: MohaEntry):
 
 async def async_unload_entry(hass: HomeAssistant, entry: MohaEntry):
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-    if entry.runtime_data.export and not entry.options.get("valetudo"):
-        entry.runtime_data.export = False
+    hub = entry.runtime_data
+    if hub.export and not entry.options.get("valetudo"):
+        hub.export = False
         await clear_exports(hass, entry)
+    elif hub.export and hub.hidden_rooms != frozenset(
+        entry.options.get("hidden_rooms", ())
+    ):
+        # Drop old retained maps before the new hub can publish filtered copies.
+        hub.export = False
+        await clear_exports(hass, entry, maps_only=True)
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: MohaEntry):

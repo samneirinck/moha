@@ -8,9 +8,9 @@ import re
 import struct
 import zlib
 from base64 import b64decode
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from .protocol import integer
 
@@ -164,6 +164,57 @@ class Plan:
     checksum: str
     rooms: dict[str, str]
     cells: Image.Image
+    hidden: dict[str, str] = field(default_factory=dict)
+    mask: Image.Image | None = None
+
+    @property
+    def version(self):
+        # Invalidate the card's cached room grid without changing the map checksum
+        # used for command verification with the robot.
+        if not self.hidden:
+            return self.checksum
+        ids = ",".join(sorted(self.hidden)).encode()
+        return f"{self.checksum}-{zlib.crc32(ids):08x}"
+
+    def hiding(self, ids):
+        """Create a display/export plan without modifying the robot's file."""
+        hidden = {k: v for k, v in self.rooms.items() if k in ids}
+        if not hidden:
+            return self
+        rooms = {k: v for k, v in self.rooms.items() if k not in hidden}
+        if rooms:
+            # Remove walls next to hidden rooms, keeping shared walls and
+            # unsegmented space (e.g. underneath visible furniture) intact.
+            visible = self.cells.point(
+                [255 if str(i) in rooms else 0 for i in range(256)]
+            )
+            mask = self.cells.point(
+                [255 if str(i) in hidden else 0 for i in range(256)]
+            )
+            expand = ImageFilter.MaxFilter(5)
+            border = ImageChops.subtract(mask.filter(expand), visible.filter(expand))
+            mask = ImageChops.lighter(mask, border)
+        else:
+            mask = Image.new("L", self.cells.size, 255)
+        cells = self.cells.copy()
+        cells.paste(0, (0, 0, *cells.size), mask)
+        return replace(self, rooms=rooms, hidden=hidden, cells=cells, mask=mask)
+
+    def visible(self, *points):
+        """Omit overlays intersecting the mask, including lines crossing a room."""
+        if self.mask is None:
+            return True
+        grid = self.frame.grid
+        w, h = self.cells.size
+        xs = [min(w - 1, max(0, int(x // grid))) for x, _ in points]
+        ys = [min(h - 1, max(0, int(y // grid))) for _, y in points]
+        left, top, right, bottom = min(xs), min(ys), max(xs) + 1, max(ys) + 1
+        if right - left == bottom - top == 1:
+            return not self.mask.getpixel((left, top))
+        # Bound work for malformed metadata containing thousands of large shapes.
+        if (right - left) * (bottom - top) > 65536:
+            return False
+        return not self.mask.crop((left, top, right, bottom)).getbbox()
 
     def unproject(self, u, v):
         """Map image coordinates in ten-thousandths to robot millimetres."""
@@ -244,13 +295,13 @@ def entries(meta, key):
 def shapes(plan, live):
     meta = plan.frame.meta
     yield "charger_location", meta.get("charger")
-    for field, kind in (
+    for key, kind in (
         ("rect", "no_go_area"),
         ("mop", "no_mop_area"),
         ("addcpt", "carpet"),
         ("line", "virtual_wall"),
     ):
-        for coords in entries(meta.get("vw"), field):
+        for coords in entries(meta.get("vw"), key):
             yield kind, coords
     if live:
         for coords in entries(live.meta.get("da2"), "areas"):
@@ -287,22 +338,26 @@ def geometry(plan, live, trail):
             else:
                 continue
         projected = [plan.project(p) for p in points]
-        if None not in projected:
+        if None not in projected and plan.visible(*projected):
             yield kind, projected
     if live:
         for path in trail:
             run = []
             for point in path:
-                if (xy := plan.project(point)) is not None:
-                    run.append(xy)
-                else:
+                xy = plan.project(point)
+                visible = xy is not None and plan.visible(xy)
+                if not visible or (run and not plan.visible(run[-1], xy)):
                     if len(run) > 1:
                         yield "path", run
                     run = []
+                if visible:
+                    run.append(xy)
             if len(run) > 1:
                 yield "path", run
         if plan.frame.contains(live):
-            yield "robot_position", [plan.project(live.pose)]
+            point = plan.project(live.pose)
+            if plan.visible(point):
+                yield "robot_position", [point]
 
 
 def paths(text):
@@ -405,6 +460,12 @@ def render(plan, live, trail):
             draw.line(xy, fill=color, width=2)
         else:
             draw.polygon(xy, outline=color, width=2)
+    if plan.mask is not None:
+        img.paste(
+            (0, 0, 0, 0),
+            (0, 0, *img.size),
+            plan.mask.resize(img.size, Image.Resampling.NEAREST),
+        )
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()

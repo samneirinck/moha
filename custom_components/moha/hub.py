@@ -31,7 +31,7 @@ def discovery_prefix(hass):
     )
 
 
-async def clear_exports(hass, entry):
+async def clear_exports(hass, entry, *, maps_only=False):
     """Retract only our optional camera topics, and only on the original broker."""
     if (
         not mqtt.mqtt_config_entry_enabled(hass)
@@ -43,15 +43,12 @@ async def clear_exports(hass, entry):
         for did, info in entry.data["robots"].items():
             if info["model"] != V50:
                 continue
-            topic, _ = valetudo.camera_source(did, discovery_prefix(hass))
-            await mqtt.async_publish(hass, topic, "", qos=1, retain=True)
-            for suffix in (
-                "$state",
-                "state",
-                "MapData/segments",
-                "MapData/map-data",
-                *valetudo.TOPICS.values(),
-            ):
+            suffixes = ["MapData/segments", "MapData/map-data"]
+            if not maps_only:
+                topic, _ = valetudo.camera_source(did, discovery_prefix(hass))
+                await mqtt.async_publish(hass, topic, "", qos=1, retain=True)
+                suffixes.extend(("$state", "state", *valetudo.TOPICS.values()))
+            for suffix in suffixes:
                 await mqtt.async_publish(
                     hass, f"moha-map/{did}/{suffix}", "", qos=1, retain=True
                 )
@@ -70,6 +67,7 @@ class Hub:
         self.uploads = hass.data[DOMAIN]
         self.uploads_enabled = entry.options.get("uploads", True)
         self.export = entry.options.get("valetudo", False)
+        self.hidden_rooms = frozenset(entry.options.get("hidden_rooms", ()))
         self.discovery_prefix = discovery_prefix(hass)
 
     def spawn(self, coro):

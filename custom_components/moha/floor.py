@@ -146,7 +146,7 @@ class Floor:
 
     async def map_command(self, name, params):
         plan = self.plan
-        if not plan or params.get("map_version") != plan.checksum:
+        if not plan or params.get("map_version") != plan.version:
             raise HomeAssistantError("Map changed. Refresh the saved map and try again")
         if name == "request_wifi_map" and set(params) == {"map_version"}:
             await self._verified_read(plan, [])
@@ -336,6 +336,12 @@ class Floor:
         self.live, self.at = live, when
         self.changed = True
 
+    def _load_plan(self, raw):
+        plan = maps.saved_map(raw)
+        prefix = f"{self.robot.did}:{plan.frame.floor}:"
+        hidden = getattr(self.hub, "hidden_rooms", ())
+        return plan.hiding({key for key in plan.rooms if prefix + key in hidden})
+
     async def _read(self):
         run = self.hub.hass.async_add_executor_job
         version, raw = await run(read_changed, self.directory / "9", self.version)
@@ -346,7 +352,7 @@ class Floor:
             self.changed = True
             if raw is not None:
                 try:
-                    self.plan = await run(maps.saved_map, raw)
+                    self.plan = await run(self._load_plan, raw)
                 except ValueError, RecursionError:
                     _LOGGER.warning("Invalid saved map for %s", self.robot.did)
             self.robot.notify("rooms")
@@ -406,11 +412,16 @@ class Floor:
         self.robot.notify("saved_map")
         if self.hub.export and self.robot.available:
             try:
-                payload = await run(valetudo.encode, *args) if self.plan else b""
+                payload = (
+                    await run(valetudo.encode, *args)
+                    if self.plan and (self.rooms or not self.plan.hidden)
+                    else b""
+                )
             except ValueError:
                 _LOGGER.warning("Cannot export this map as Valetudo")
-                return
+                payload = b""
+            # Never leave the previous unfiltered map retained on an empty export.
             await self.robot.export(
-                "MapData/segments", compact(self.rooms) if self.plan else ""
+                "MapData/segments", compact(self.rooms) if payload else ""
             )
             await self.robot.export("MapData/map-data", payload)
