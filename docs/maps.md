@@ -12,6 +12,14 @@ You can also copy a saved map list to `uploads/<robot-id>/9` manually. Moha chec
 
 Live frames provide the robot’s position, active rooms, cleaning zones, reported obstacles and trail. Moha polls while cleaning or returning if live updates stop. Live overlays expire after 25 seconds. Spot cleaning requires an on-map position no more than eight seconds old and an idle or paused vacuum. [Controls](controls.md)
 
+## Hide individual rooms
+
+Once a saved map has loaded, open **Settings → Devices & services → Moha → Configure**. Select **Hidden rooms** and save. Labels include the robot, floor and room IDs so rooms with the same name can be distinguished. Reopen Configure and deselect a room to show it again. Settings for inactive floors are preserved by ID. Review them after remapping or splitting rooms, when IDs can change.
+
+Moha filters the Saved map image, interactive scene, native vacuum segment list and optional retained MQTT map and segment topics. A hidden room cannot be selected by segment ID. Keep MQTT connected when saving so Moha can retract previously retained maps. Hiding every room clears both retained map topics for that robot.
+
+This is a display and export filter, **not a no-go zone or a privacy boundary**. Whole-home, spot and zone cleaning can still enter hidden rooms. The original upload, the robot's own MQTT traffic, existing recordings and third-party caches are unchanged. Shared walls and gaps may still suggest the outline of a room.
+
 ## Interactive card layers
 
 The [Moha card](../README.md#dashboard-card) loads a snapshot through Home Assistant with the same read permissions as the Saved map image. The browser uses the actual room grid for selection. It interpolates between reported robot positions and headings; it does not predict the next route. The trail slider follows the available points, not elapsed time. It is not a permanent history of previous tasks.

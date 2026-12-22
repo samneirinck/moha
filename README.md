@@ -30,6 +30,8 @@ areas: [kitchen, living_room]
 
 **All** starts a whole-home clean. Tap one or more rooms on the interactive map, or choose them under **Room**, then tap **Clean selected**. Native rooms don't need Home Assistant area mappings. If the interactive view is unavailable, the card falls back to the saved image and optional [mapped Home Assistant areas](docs/controls.md). **Spot** cleans around the idle robot’s current position and requires a fresh map update.
 
+To hide individual rooms across all dashboards and the optional MQTT map export, open **Settings → Devices & services → Moha → Configure → Hidden rooms**. This changes what Moha displays and publishes, not where the robot cleans. [Room visibility and limits](docs/maps.md#hide-individual-rooms)
+
 **Layers** toggles room labels, furniture, carpets, restrictions, obstacles and the cleaning trail. Dirt and Wi-Fi overlays require data from the robot. **3D** shows the map at an angle with raised walls and furniture where geometry is available. While cleaning, scrub the current trail and return the slider to **Live** to follow the robot.
 
 Choose **Zone** to switch to a fitted top-down image and drag on the map to draw up to five rectangles. Use **Undo zone** or **Clear zones** before starting. During cleaning, the card shows the percentage reported by the robot. **Edit map** lets you rotate the saved floor plan or rename a room. Both edits change the map on the robot after confirmation.

@@ -9,6 +9,7 @@ import probatio
 from homeassistant import config_entries
 from homeassistant.components import mqtt
 from homeassistant.core import callback
+from homeassistant.helpers.selector import SelectSelector, SelectSelectorMode
 from homeassistant.helpers.service_info.mqtt import MqttServiceInfo
 
 from .hub import broker_key
@@ -192,19 +193,46 @@ class MohaFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return MohaOptions()
 
 
-def options(current):
-    return probatio.Schema(
-        {
-            probatio.Required("uploads", default=current.get("uploads", True)): bool,
-            probatio.Required("valetudo", default=current.get("valetudo", False)): bool,
-        }
-    )
+def options(current, robots=()):
+    fields = {
+        probatio.Required("uploads", default=current.get("uploads", True)): bool,
+        probatio.Required("valetudo", default=current.get("valetudo", False)): bool,
+    }
+    # Keep selections for inactive floors and robots without a current map.
+    hidden = current.get("hidden_rooms", [])
+    choices = {}
+    for robot in robots:
+        if not robot.floor or not (plan := robot.floor.plan):
+            continue
+        for segment, name in (plan.rooms | plan.hidden).items():
+            key = f"{robot.did}:{plan.frame.floor}:{segment}"
+            choices[key] = f"{name} · {robot.did} / {plan.frame.floor} / {segment}"
+    for key in hidden:
+        choices.setdefault(key, key.replace(":", " / "))
+    if choices:
+        fields[probatio.Optional("hidden_rooms", default=[])] = SelectSelector(
+            {
+                "options": [
+                    {"value": key, "label": label} for key, label in choices.items()
+                ],
+                "multiple": True,
+                "mode": SelectSelectorMode.DROPDOWN,
+            }
+        )
+    return probatio.Schema(fields)
 
 
 class MohaOptions(config_entries.OptionsFlowWithReload):
     async def async_step_init(self, user_input=None):
         if user_input is not None:
             return self.async_create_entry(data=user_input)
-        return self.async_show_form(
-            step_id="init", data_schema=options(self.config_entry.options)
+        entry = self.config_entry
+        robots = (
+            entry.runtime_data.robots.values()
+            if entry.state is config_entries.ConfigEntryState.LOADED
+            else ()
         )
+        schema = self.add_suggested_values_to_schema(
+            options(entry.options, robots), entry.options
+        )
+        return self.async_show_form(step_id="init", data_schema=schema)
