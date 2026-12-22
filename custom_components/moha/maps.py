@@ -9,6 +9,7 @@ import struct
 import zlib
 from base64 import b64decode
 from dataclasses import dataclass, field, replace
+from itertools import islice
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
@@ -60,13 +61,17 @@ def room_name(room, segment):
     return f"Room {segment}"
 
 
+def packed_cells(meta):
+    return any(k in meta for k in ("saveMapId", "cover", "diff", "curtain"))
+
+
 def cell(p, meta):
     if meta.get("fsm") == 1:
         if p < 4:
             return (0, 254, 255, 254)[p]
         room = p >> 2
         return {61: 0, 62: 254, 63: 255}.get(room, room)
-    if any(k in meta for k in ("saveMapId", "cover", "diff", "curtain")):
+    if packed_cells(meta):
         room = p & 31
         if room and p & 96:
             return 255
@@ -237,6 +242,15 @@ class Plan:
         return a, b
 
 
+def orient_grid(data, width, height, angle):
+    image = Image.frombytes("L", (width, height), data).transpose(
+        Image.Transpose.FLIP_TOP_BOTTOM
+    )
+    return (
+        image.transpose(getattr(Image.Transpose, f"ROTATE_{angle}")) if angle else image
+    )
+
+
 def saved_map(raw):
     if not 0 < len(raw) <= MAX_BYTES:
         raise ValueError("Invalid map size")
@@ -261,11 +275,7 @@ def saved_map(raw):
             raise ValueError("Invalid rotation or grid")
         angle %= 360
         pixels = f.pixels.translate(bytes(cell(p, f.meta) for p in range(256)))
-        cells = Image.frombytes("L", (f.width, f.height), pixels).transpose(
-            Image.Transpose.FLIP_TOP_BOTTOM
-        )
-        if angle:
-            cells = cells.transpose(getattr(Image.Transpose, f"ROTATE_{angle}"))
+        cells = orient_grid(pixels, f.width, f.height, angle)
         rooms = {}
         for segment in sorted(set(pixels) - {0, 254, 255}):
             room = segment_info(f, segment)
@@ -311,32 +321,75 @@ def shapes(plan, live):
                 yield "obstacle", coords
 
 
-def geometry(plan, live, trail):
-    """Project only complete, in-bounds shapes. Leave gaps in incomplete paths."""
+def shape_values(coords, size):
+    if not isinstance(coords, list) or len(coords) < size:
+        return None
+    try:
+        values = [float(v) for v in coords[:size]]
+    except ValueError, TypeError, OverflowError:
+        return None
+    if all(-32768 <= v < 32767 for v in values):
+        return [round(v) for v in values]
+    return None
+
+
+def rectangle(values):
+    x, y, a, b = values
+    if x != a and y != b:
+        x, a = sorted((x, a))
+        y, b = sorted((y, b))
+        return [(x, y), (a, y), (a, b), (x, b)]
+    return None
+
+
+def detected_carpets(meta):
+    polygons = meta.get("carpet_polygon")
+    outlines = meta.get("carpet_info")
+    if isinstance(polygons, dict) and polygons:
+        for row in islice(polygons.values(), 256):
+            coords = row[0] if isinstance(row, list) and row else None
+            if (
+                isinstance(coords, list)
+                and 8 <= len(coords) <= 4096
+                and not len(coords) % 2
+            ):
+                if values := shape_values(coords, len(coords)):
+                    points = list(zip(values[::2], values[1::2]))
+                    if len(set(points)) >= 3:
+                        yield points
+    elif isinstance(outlines, dict):
+        for row in islice(outlines.values(), 256):
+            if (values := shape_values(row, 4)) and (points := rectangle(values)):
+                yield points
+
+
+def shape_points(plan, live):
     for kind, coords in shapes(plan, live):
         size = 2 if kind in ("charger_location", "obstacle") else 4
-        if not isinstance(coords, list) or len(coords) < size:
+        if not (values := shape_values(coords, size)):
             continue
-        try:
-            values = [float(v) for v in coords[:size]]
-        except ValueError, TypeError, OverflowError:
-            continue
-        if not all(-32768 <= v < 32767 for v in values):
-            continue
-        values = [round(v) for v in values]
-        points = [tuple(values[:2])]
-        if size == 4:
-            x, y, a, b = values
-            if kind == "virtual_wall":
-                if x == a and y == b:
-                    continue
-                points.append((a, b))
-            elif x != a and y != b:
-                x, a = sorted((x, a))
-                y, b = sorted((y, b))
-                points = [(x, y), (a, y), (a, b), (x, b)]
-            else:
-                continue
+        if size == 2:
+            yield kind, [tuple(values)]
+        elif kind == "virtual_wall":
+            start, end = tuple(values[:2]), tuple(values[2:])
+            if start != end:
+                yield kind, [start, end]
+        elif points := rectangle(values):
+            yield kind, points
+    meta = plan.frame.meta
+    if (
+        live
+        and live.floor == plan.frame.floor
+        and ("carpet_polygon" in live.meta or "carpet_info" in live.meta)
+    ):
+        meta = live.meta
+    for points in detected_carpets(meta):
+        yield "carpet", points
+
+
+def geometry(plan, live, trail):
+    """Project only complete, in-bounds shapes. Leave gaps in incomplete paths."""
+    for kind, points in shape_points(plan, live):
         projected = [plan.project(p) for p in points]
         if None not in projected and plan.visible(*projected):
             yield kind, projected

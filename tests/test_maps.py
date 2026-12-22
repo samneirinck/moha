@@ -15,12 +15,13 @@ from custom_components.moha import maps, valetudo
 from custom_components.moha.floor import Floor, parse_rooms
 
 
-def frame(kind=b"I", seq=1, **meta):
+def frame(kind=b"I", seq=1, *, pixels=None, **meta):
     w, h = (3, 2) if kind == b"I" else (0, 0)
     header = struct.pack(
         "<HHchhhhhhHHHhh", 5, seq, kind, 25, 25, 45, 0, 0, 0, 50, w, h, 0, 0
     )
-    pixels = bytes([1, 1, 2, 128, 2, 0]) if w else b""
+    if pixels is None:
+        pixels = bytes([1, 1, 2, 128, 2, 0]) if w else b""
     return b64encode(
         zlib.compress(header + pixels + json.dumps(meta).encode())
     ).decode()
@@ -68,6 +69,58 @@ def test_native_and_export():
     }
     assert not plan.frame.contains(maps.decode_frame(frame(b"P", curid=4)))
     assert not plan.frame.contains(maps.decode_frame(frame(b"P", nr=True)))
+
+
+def test_export_carpet_shapes():
+    plan = maps.saved_map(saved(0))
+    plan.frame.meta["vw"]["addcpt"] = [[10, 20, 40, 50, 1]]
+    plan.frame.meta["carpet_info"] = {"1": [50, 20, 80, 50]}
+    live = maps.decode_frame(
+        frame(
+            b"P",
+            curid=5,
+            carpet_polygon={
+                "2": [[50, 20, 80, 20, 80, 40, 60, 40, 60, 50]],
+                "bad": [[50, 20, 80, 20, None, 40, 50, 40]],
+            },
+        )
+    )
+    for current, expected in (
+        (None, [5, 8, 8, 8, 8, 5, 5, 5]),
+        (live, [5, 8, 8, 8, 8, 6, 6, 6, 6, 5]),
+    ):
+        payload = json.loads(zlib.decompress(valetudo.encode(plan, current, [])))
+        assert [e for e in payload["entities"] if e["type"] == "carpet"] == [
+            {
+                "__class": "PolygonMapEntity",
+                "type": "carpet",
+                "points": points,
+                "metaData": {},
+            }
+            for points in ([1, 8, 4, 8, 4, 5, 1, 5], expected)
+        ]
+
+
+@pytest.mark.parametrize(
+    ("marked", "other", "meta"),
+    [(65, 2, {}), (7, 8, {"fsm": 1}), (129, 2, {"saveMapId": 5})],
+)
+def test_export_carpet_cells(marked, other, meta):
+    raw = frame(pixels=bytes([marked, other, other, marked, other, 0]), **meta)
+    plan = maps.saved_map(json.dumps({"mapstr": [{"map": raw, "angle": 90}]}).encode())
+    data = json.loads(zlib.decompress(valetudo.encode(plan, None, [])))
+    assert data["entities"] == [
+        {
+            "__class": "PolygonMapEntity",
+            "type": "carpet",
+            "points": [0, 10, 9, 10, 9, 14, 0, 14],
+            "metaData": {},
+        }
+    ]
+    filtered = json.loads(
+        zlib.decompress(valetudo.encode(plan.hiding({"1"}), None, []))
+    )
+    assert filtered["entities"] == []
 
 
 @pytest.mark.parametrize(
