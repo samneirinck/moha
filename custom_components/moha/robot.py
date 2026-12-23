@@ -10,7 +10,20 @@ from homeassistant.exceptions import HomeAssistantError
 
 from . import valetudo
 from .floor import Floor
-from .profile import ACTIONS, BASE, FAN, FANS, PROPERTIES, SETTINGS, V50, VOLUME
+from .profile import (
+    ACTIONS,
+    BASE,
+    DND,
+    DND_TIME_FIELDS,
+    DUST_ENABLE,
+    FAN,
+    FANS,
+    MOP_PAD_ATTACHED,
+    PROPERTIES,
+    SETTINGS,
+    V50,
+    VOLUME,
+)
 from .properties import decode, guard_keys, setting_value
 from .protocol import RPC, compact, integer, properties
 
@@ -129,9 +142,17 @@ class Robot:
             self.hub.spawn(
                 self.export(valetudo.TOPICS[name], valetudo.telemetry(name, value))
             )
-        if self.values.get(name) != value:
-            self.values[name] = value
-            self.notify(name)
+        updates = (
+            dict(zip((name, *DND_TIME_FIELDS.values()), value, strict=True))
+            if key == DND
+            else {name: value}
+        )
+        changed = [
+            key for key, value in updates.items() if self.values.get(key) != value
+        ]
+        self.values.update(updates)
+        for key in changed:
+            self.notify(key)
         return True
 
     async def locate(self):
@@ -192,9 +213,9 @@ class Robot:
     async def _station(self, name):
         keys = [(2, 1), (4, 25), (4, 7), (15, 5)]
         if name == "empty_dust":
-            keys.append((15, 3))
+            keys.append(DUST_ENABLE)
         elif name != "stop_drying":
-            keys.append((4, 53))
+            keys.append(MOP_PAD_ATTACHED)
         values = await self.rpc.read(keys)
         if any(not integer(values.get(k)) for k in keys):
             raise HomeAssistantError("Cannot verify station state")
@@ -205,17 +226,19 @@ class Robot:
         elif status not in (6, 13) or dock or task or dust:
             raise HomeAssistantError("Dock the robot and finish active tasks first")
         elif name == "empty_dust":
-            if values[15, 3] != 1:
+            if values[DUST_ENABLE] != 1:
                 raise HomeAssistantError("Dust collection is not enabled or is limited")
             await self.rpc.action(15, 1)
             return
-        elif values[4, 53] != 0:
+        elif values[MOP_PAD_ATTACHED] != 0:
             raise HomeAssistantError("Attach the mop pads first")
         await self.rpc.action(4, 4, {10: STATION[name]})
 
-    async def set(self, key, requested):
+    async def set(self, key, requested, *, dnd_field=None):
         if not self.v50 or key not in SETTINGS and key not in (VOLUME, FAN):
             raise HomeAssistantError("Unsupported setting")
+        if dnd_field is not None and key != DND:
+            raise HomeAssistantError("DND times can only update Do Not Disturb")
         if key == VOLUME:
             self.latest_volume = requested
             async with self.volume_lock:
@@ -226,12 +249,17 @@ class Robot:
         if self.command_lock.locked():
             raise HomeAssistantError("Another command is in progress")
         async with self.command_lock:
-            await self._write(key, requested)
+            await self._write(key, requested, dnd_field=dnd_field)
 
-    async def _write(self, key, requested):
+    async def _write(self, key, requested, *, dnd_field=None):
         current = await self.rpc.read(guard_keys(key)) if key in SETTINGS else {}
-        value = setting_value(key, requested, current)
+        value = setting_value(key, requested, current, dnd_field=dnd_field)
         before = self.revision[key]
         readback = await self.rpc.write(key, value)
         if self.revision[key] == before and not self.update(key, readback):
             raise HomeAssistantError("Robot did not confirm the requested property")
+        if (
+            dnd_field is not None
+            and self.values.get(DND_TIME_FIELDS[dnd_field]) != requested
+        ):
+            raise HomeAssistantError("Robot did not confirm the requested DND time")

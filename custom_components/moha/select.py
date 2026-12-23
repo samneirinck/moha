@@ -4,7 +4,9 @@ from homeassistant.components.select import SelectEntity
 from homeassistant.const import EntityCategory
 
 from .entity import MohaEntity
-from .profile import FAN, FANS, SETTINGS
+from .profile import FAN, FANS, MODE, SETTINGS, SMART, WETNESS
+
+CLEANING_CONTROLS = {MODE, SMART, WETNESS}
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -35,11 +37,11 @@ class FanSpeed(MohaEntity, SelectEntity):
 
 
 class Setting(MohaEntity, SelectEntity):
-    _attr_entity_category = EntityCategory.CONFIG
-
     def __init__(self, robot, key):
         name, label, choices = SETTINGS[key]
         super().__init__(robot, name, label)
+        if key not in CLEANING_CONTROLS:
+            self._attr_entity_category = EntityCategory.CONFIG
         self.key = key
         self._attr_options = list(choices.values())
 

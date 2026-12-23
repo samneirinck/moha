@@ -9,6 +9,7 @@ import pytest
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.moha import maps
+from custom_components.moha.button import buttons
 from custom_components.moha.image import MapImage
 from custom_components.moha.profile import V50
 from custom_components.moha.robot import Robot
@@ -128,12 +129,13 @@ async def test_map_edits(robot):
 async def test_station(robot, name, args):
     if name == "stop_drying":
         robot.rpc.read.return_value[4, 25] = 2
-    await robot.command(name)
+    station_button = next(button for button in buttons(robot) if button.source == name)
+    await station_button.async_press()
     robot.rpc.action.assert_awaited_once_with(*args)
     robot.rpc.action.reset_mock()
     robot.rpc.read.return_value[4, 25] = 1
     with pytest.raises(HomeAssistantError):
-        await robot.command(name)
+        await station_button.async_press()
     robot.rpc.read.return_value = {}
     with pytest.raises(HomeAssistantError):
         await robot.command(name)

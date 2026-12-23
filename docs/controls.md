@@ -8,9 +8,15 @@ Vacuums report battery, activity, faults, charging and dock state. **Find Robot*
 - **Fan speed:** a separate dropdown on the robot’s device for quiet, standard, strong or turbo. It stays in sync with the native vacuum’s fan speed.
 - **Room and spot cleaning:** require a [current map](maps.md). Spot cleaning also needs a fresh on-map position while idle or paused.
 - **Cleaning mode:** vacuum, mop, both, or mop after vacuuming. Stop active tasks and disable CleanGenius and customized room cleaning before switching.
-- **Settings:** volume, child lock, carpet preferences, mop wetness, drying, detergent, charging limit and more. The Do Not Disturb toggle affects only the first existing period.
+- **Settings:** volume, child lock, carpet preferences, mop wetness, drying, detergent, charging limit and more. The Do Not Disturb toggle and **DND start** / **DND end** controls affect only the first existing period. Times use the robot’s local clock and whole minutes. Overnight periods are supported. Create a period in MOVAhome first if none exists; edits in HA leave other periods and the first period’s enabled state and selected days unchanged.
 
 Use the native vacuum’s area mapping to assign [saved rooms](maps.md) to Home Assistant areas and use `vacuum.clean_area`. The **Refresh saved map** button requests a new saved map; `request_map` requests a live frame.
+
+On the robot’s Home Assistant device page, **Controls** includes everyday settings such as cleaning mode, fan speed, CleanGenius and mop wetness. **Configuration** holds preferences such as child lock, speaker volume, DND and charging limit. Battery, cleaning progress and dock alerts stay with the regular status entities; maintenance counters, lifetime totals, firmware and low-level readings are under **Diagnostic**. This grouping doesn’t change entity IDs or disable entities.
+
+**Auto-empty mode**, **Silent drying**, resume after charging, carpet detection, automatic mop washing, and automatic mop pad mounting are read-only diagnostics. Auto-empty mode reports the configured setting, not whether the station can empty right now. The robot can also report mop pad and scale inhibitor life, plus the time left in a dust-bag drying cycle.
+
+Use the **Battery charging** and **Needs attention** binary sensors in automations. The latter cover clean water, dirty water, the dust bag, and detergent. For the specific reason, check the corresponding dock status sensor.
 
 Moha reads settings back after writing them. Wait for the confirmed value before starting a task.
 
@@ -31,7 +37,7 @@ data:
 
 Use room IDs from the current map. Repeats range from 1 to 3.
 
-**Station:** send `wash_mop`, `dry_mop`, `stop_drying` or `empty_dust` without parameters. Moha checks the current robot and station state before sending an action. Start with a docked robot and no active tasks. Washing and drying require attached mop pads. Emptying requires enabled dust collection without a limit or Do Not Disturb block. Stop active drying before starting another operation.
+**Station:** use **Wash mop pads**, **Dry mop pads**, **Stop mop drying**, or **Empty dust bin** on the device page, or send `wash_mop`, `dry_mop`, `stop_drying` or `empty_dust` without parameters. Moha checks the current robot and station state before sending an action. Start with a docked robot and no active tasks. Washing and drying require attached mop pads. Emptying requires enabled dust collection without a limit or Do Not Disturb block. Stop active drying before starting another operation.
 
 **Map:** `request_map` requests a live frame; `request_saved_map` requests a new saved copy. For the following commands, include the current Saved map image’s `map_version` attribute in `params`. Moha also checks the active version on the robot. Start with the robot idle or docked and no cleaning task in progress.
 
