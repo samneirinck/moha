@@ -1,6 +1,7 @@
 """Confirmed speaker volume, separate from the reading."""
 
 from homeassistant.components.number import NumberEntity, NumberMode
+from homeassistant.const import EntityCategory
 from homeassistant.exceptions import HomeAssistantError
 
 from .entity import MohaEntity
@@ -19,6 +20,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 
 class Volume(MohaEntity, NumberEntity):
+    _attr_entity_category = EntityCategory.CONFIG
     _attr_native_min_value = 1
     _attr_native_max_value = 100
     _attr_native_step = 1

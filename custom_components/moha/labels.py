@@ -225,6 +225,11 @@ LABELS = {
         1: "Multiple maps",
         2: "Current map only",
     },
+    "auto_empty_mode": {
+        0: "Disabled or limited",
+        1: "Enabled",
+        2: "Disabled or limited",
+    },
     "dust_collection_status": {
         0: "Idle",
         1: "Collecting dust",

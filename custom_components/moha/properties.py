@@ -2,19 +2,23 @@
 
 import math
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 
 from homeassistant.exceptions import HomeAssistantError
 
 from .profile import (
+    BINARY_SENSORS,
     CUSTOM,
     DND,
+    DND_TIME_FIELDS,
     DRYING,
     FAN,
     FANS,
     MODE,
+    MOP_PAD_ATTACHED,
     PROPERTIES,
     SETTINGS,
+    SILENT_DRY,
     SMART,
     TASK,
     VOLUME,
@@ -69,7 +73,7 @@ CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 
 def periods(raw):
     entries = unpack(raw)
-    if not isinstance(entries, list) or not 1 <= len(entries) <= 32:
+    if not isinstance(entries, list) or len(entries) > 32:
         return None
     seen = set()
     for item in entries:
@@ -110,7 +114,17 @@ def decode(key: Key, value):
     _, _, unit = PROPERTIES[key]
     if key in SETTINGS:
         if key == DND:
-            return entries[0]["en"] if (entries := periods(value)) else None
+            entries = periods(value)
+            if entries is None:
+                return None
+            if not entries:
+                return None, None, None
+            first = entries[0]
+            return (
+                first["en"],
+                time.fromisoformat(first["st"]),
+                time.fromisoformat(first["et"]),
+            )
         if unit is None:
             return switch(value)
         if key == SMART:
@@ -132,6 +146,8 @@ def decode(key: Key, value):
                 return None
             value = 5 if value < 6 else 27 if value > 26 else 16
         return unit.get(value & 3 if key == MODE else value)
+    if key in BINARY_SENSORS and key != MOP_PAD_ATTACHED:
+        return switch(value)
     if key == (4, 18) and isinstance(value, str):
         parts = [s.strip() for s in value.split(",")]
         if len(value) <= 255 and all(
@@ -147,7 +163,7 @@ def decode(key: Key, value):
         return None
     if key in STATES:
         return STATES[key].get(value)
-    if key == (4, 53):
+    if key == MOP_PAD_ATTACHED:
         return value == 0
     if unit == "timestamp":
         return datetime.fromtimestamp(value, UTC) if 0 < value <= 253402300799 else None
@@ -161,13 +177,15 @@ def guard_keys(key):
         CUSTOM: [SMART],
         WETNESS: [MODE, CUSTOM, SMART],
         MODE: [CUSTOM, SMART],
-        DRYING: [(28, 27)],
+        DRYING: [SILENT_DRY],
     }
     return [key, TASK, *extra.get(key, [])]
 
 
-def setting_value(key, requested, current):
+def setting_value(key, requested, current, *, dnd_field=None):
     """Build a write from a fresh read, never from cached entity values."""
+    if dnd_field is not None and (key != DND or dnd_field not in DND_TIME_FIELDS):
+        raise HomeAssistantError("Unsupported DND time field")
     if key == VOLUME and integer(requested, 100) and requested:
         return requested
     if key == FAN and requested in FANS:
@@ -179,6 +197,15 @@ def setting_value(key, requested, current):
         level = next((k for k, label in options.items() if label == requested), None)
         if level is None:
             raise HomeAssistantError("Unsupported option")
+    elif dnd_field is not None:
+        if (
+            not isinstance(requested, time)
+            or requested.tzinfo is not None
+            or requested.second
+            or requested.microsecond
+        ):
+            raise HomeAssistantError("Use a robot-local time in whole minutes")
+        level = None
     elif type(requested) is not bool:
         raise HomeAssistantError("Expected on or off")
     else:
@@ -197,11 +224,22 @@ def setting_value(key, requested, current):
             return (before & ~3) | level
         if decode(MODE, current.get(MODE)) in (None, "Vacuum"):
             raise HomeAssistantError("Select a mopping mode first")
-    if key == DRYING and switch(current.get((28, 27))) is not False:
+    if key == DRYING and switch(current.get(SILENT_DRY)) is not False:
         raise HomeAssistantError("Turn off silent drying first")
     if key == SMART:
         return compact({"k": "SmartHost", "v": level})
     if key == DND:
         entries = periods(before)
-        return compact([entries[0] | {"en": requested}, *entries[1:]])
+        if not entries:
+            raise HomeAssistantError(
+                "Create a Do Not Disturb period on the robot first"
+            )
+        first = entries[0] | (
+            {"en": requested}
+            if dnd_field is None
+            else {dnd_field: requested.isoformat(timespec="minutes")}
+        )
+        if first["st"] == first["et"]:
+            raise HomeAssistantError("DND start and end times must differ")
+        return compact([first, *entries[1:]])
     return bool(level) if type(before) is bool else level

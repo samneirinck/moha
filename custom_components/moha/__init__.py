@@ -28,6 +28,7 @@ PLATFORMS = (
     Platform.SELECT,
     Platform.IMAGE,
     Platform.BINARY_SENSOR,
+    Platform.TIME,
 )
 type MohaEntry = ConfigEntry[Hub]
 

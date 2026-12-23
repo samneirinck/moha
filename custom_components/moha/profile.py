@@ -1,4 +1,4 @@
-"""Verified V50 v108 properties. Never infer write capabilities by brand."""
+"""V50 v108 properties and action allowlists. Never infer writes by brand."""
 
 DOMAIN = "moha"
 V50 = "mova.vacuum.r2582a"
@@ -10,6 +10,8 @@ BASE = {
     (4, 7): ("task_status_code", "Task status code", ""),
     (4, 25): ("dock_status", "Dock status", ""),
 }
+DUST_ENABLE = (15, 3)
+SILENT_DRY = (28, 27)
 SENSORS = {
     (4, 1): ("work_mode_code", "Work mode code", ""),
     (4, 2): ("cleaning_time", "Cleaning time", "min"),
@@ -38,7 +40,10 @@ SENSORS = {
     (12, 2): ("total_cleaning_time", "Total cleaning time", "min"),
     (12, 3): ("cleaning_count", "Cleaning count", ""),
     (12, 4): ("total_cleaned_area", "Total cleaned area", "m²"),
+    DUST_ENABLE: ("auto_empty_mode", "Auto-empty mode", ""),
     (15, 5): ("dust_collection_status", "Dust collection status code", ""),
+    (18, 1): ("mop_pad_life", "Mop pad life", "%"),
+    (18, 2): ("mop_pad_hours", "Mop pad time left", "h"),
     (27, 1): ("clean_tank_status", "Clean water tank status code", ""),
     (27, 2): ("dirty_tank_status", "Dirty water tank status code", ""),
     (27, 3): ("dust_bag_status", "Dust bag status code", ""),
@@ -46,15 +51,26 @@ SENSORS = {
     (27, 5): ("drain_status", "Water drain status code", ""),
     (27, 9): ("tank_install_status", "Tank installation status code", ""),
     (27, 15): ("hot_water_status", "Hot water status code", ""),
-    (27, 17): ("bag_drying_time_left", "Dust bag drying time left (raw)", ""),
+    (27, 17): ("bag_drying_time_left", "Dust bag drying time left", "s"),
     (27, 18): ("bag_drying_status", "Dust bag drying status code", ""),
-    (4, 53): ("mop_pad_attached", "Mop pad attached", ""),
+    (31, 1): ("scale_inhibitor_days", "Scale inhibitor time left", "d"),
+    (31, 2): ("scale_inhibitor_life", "Scale inhibitor life", "%"),
+}
+MOP_PAD_ATTACHED = (4, 53)
+BINARY_SENSORS = {
+    (4, 11): ("resume_cleaning_enabled", "Resume cleaning after charging", ""),
+    (4, 33): ("carpet_detection_enabled", "Carpet detection", ""),
+    (4, 34): ("automatic_mop_washing_enabled", "Automatic mop washing", ""),
+    (4, 45): ("auto_mount_mop_enabled", "Automatic mop pad mounting", ""),
+    MOP_PAD_ATTACHED: ("mop_pad_attached", "Mop pad attached", ""),
+    SILENT_DRY: ("silent_drying", "Silent drying", ""),
 }
 MODE = (4, 23)
 SMART = (4, 50)
 CUSTOM = (4, 26)
 WETNESS = (28, 1)
 DND = (5, 4)
+DND_TIME_FIELDS = {"st": "dnd_start", "et": "dnd_end"}
 DRYING = (4, 40)
 TASK = (4, 7)
 FAN = (4, 4)
@@ -98,7 +114,7 @@ SETTINGS = {
         {80: "80%", 90: "90%", 100: "100%"},
     ),
 }
-PROPERTIES = BASE | SENSORS | SETTINGS
+PROPERTIES = BASE | SENSORS | BINARY_SENSORS | SETTINGS
 FANS = ["quiet", "standard", "strong", "turbo"]
 ACTIONS = {
     "start": (2, 1),
