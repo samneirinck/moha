@@ -121,7 +121,7 @@ class Robot:
             return False
         name = self.fields[key][0]
         self.revision[key] += 1
-        if self.floor and name == "vacuum":
+        if self.floor and name == "vacuum" and self.values.get(name) != value:
             self.floor.activity(value)
         if self.floor and self.hub.export and name in valetudo.TOPICS:
             if name == "vacuum":

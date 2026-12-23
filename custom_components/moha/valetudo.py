@@ -206,7 +206,10 @@ def encode(plan, live, trail):
         ]
         meta = {}
         if kind == "robot_position":
-            meta["angle"] = (90 - live.pose[2] - plan.angle) % 360
+            heading = live.pose[2]
+            meta["angle"] = (
+                (90 - heading - plan.angle) % 360 if heading is not None else 0
+            )
         if kind == "obstacle":
             meta["label"] = "Obstacle"
         entities.append(

@@ -10,7 +10,7 @@ The native **Saved map** image on the robot device shows the current floor with 
 
 You can also copy a saved map list to `uploads/<robot-id>/9` manually. Moha checks for changes every five seconds. Only unencrypted V50 frames are supported. Room labels are available via Home Assistant’s vacuum segment mapping. A stale local map cannot be used for localized cleaning: Moha compares the file with the robot’s active map version before each command.
 
-Live frames provide the robot’s position, active rooms, cleaning zones, reported obstacles and trail. Moha polls while cleaning or returning if live updates stop. Live overlays expire after 25 seconds. Spot cleaning requires an on-map position no more than eight seconds old and an idle or paused vacuum. [Controls](controls.md)
+Live frames provide the robot’s position, active rooms, cleaning zones, reported obstacles and trail. Moha polls while cleaning or returning if live updates stop. Live overlays expire after 25 seconds. While idle or paused, the map keeps the last reported position on the current floor and requests a frame once if no position is known. When docked without a live position, the map places the marker at the saved dock location, if available. This also applies to the optional MQTT map export. Neither fallback counts for spot cleaning: it still requires a live on-map position no more than eight seconds old and an idle or paused vacuum. [Controls](controls.md)
 
 ## Hide individual rooms
 

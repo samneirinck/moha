@@ -140,11 +140,8 @@ def walls(plan):
 def encode(plan, live, trail, wifi, dirt):
     f = plan.frame
     shapes = list(maps.geometry(plan, live, trail))
-    heading = (
-        -(live.pose[2] + plan.angle)
-        if any(kind == "robot_position" for kind, _ in shapes)
-        else None
-    )
+    has_robot = any(kind == "robot_position" for kind, _ in shapes)
+    heading = live.pose[2] if has_robot else None
     return json.dumps(
         {
             "version": plan.version,
@@ -154,7 +151,8 @@ def encode(plan, live, trail, wifi, dirt):
             "rooms": plan.rooms,
             "cells": pack(plan.cells.tobytes()),
             "shapes": shapes,
-            "heading": heading,
+            "heading": -(heading + plan.angle) if heading is not None else None,
+            "position_source": live.pose_source if has_robot else None,
             "walls": list(walls(plan)),
             "furniture": list(furniture(plan)),
             "wifi": heat(plan, wifi or f.meta.get("whm"), True),

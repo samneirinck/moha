@@ -84,7 +84,7 @@ class Frame:
     floor: int
     stream: int
     sequence: int
-    pose: tuple[int, int, int] | None
+    pose: tuple[int, int, int | None] | None
     grid: int
     width: int
     height: int
@@ -92,6 +92,7 @@ class Frame:
     top: int
     meta: dict
     pixels: bytes
+    pose_source: str = "live"
 
     def contains(self, live):
         if not live or live.floor != self.floor or not live.pose:

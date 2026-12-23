@@ -6,6 +6,7 @@ import re
 import stat
 import time
 from base64 import b64encode
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from .protocol import compact, integer, unpack
 
 _LOGGER = logging.getLogger(__name__)
 TTL = 25
+STATIONARY = ("idle", "paused")
 LIVE_INPUT = '{"req_type":1,"frame_type":"I","force_type":1}'
 
 
@@ -129,7 +131,8 @@ class Floor:
         return self.plan.rooms if self.plan else {}
 
     def clear(self):
-        self.live = None
+        self.live = self.parked = None
+        self.stationary_polled = False
         self.trail_floor = None
         self.at = 0
         self.cleared = time.monotonic()
@@ -140,8 +143,12 @@ class Floor:
     def activity(self, state):
         if state == "docked":
             self.clear()
-        elif state in ("idle", "error"):
-            self.trail = maps.Trail()
+        else:
+            if state not in STATIONARY:
+                self.parked = None
+            self.stationary_polled = False
+            if state in ("idle", "error"):
+                self.trail = maps.Trail()
             self.changed = True
 
     async def map_command(self, name, params):
@@ -334,6 +341,7 @@ class Floor:
                 if isinstance(layer, str) and layer:
                     setattr(self, attr, layer)
         self.live, self.at = live, when
+        self.parked = None
         self.changed = True
 
     def _load_plan(self, raw):
@@ -348,7 +356,8 @@ class Floor:
         if version != self.version:
             self.version = version
             self.wifi = self.dirt = None
-            self.plan = None
+            self.plan = self.parked = None
+            self.stationary_polled = False
             self.changed = True
             if raw is not None:
                 try:
@@ -377,32 +386,67 @@ class Floor:
                 _LOGGER.warning("Cannot read robot map", exc_info=True)
                 return
             now = time.monotonic()
+            state = self.robot.values.get("vacuum")
             if self.live and now - self.at >= TTL:
+                if (
+                    state in STATIONARY
+                    and self.plan
+                    and self.plan.frame.contains(self.live)
+                ):
+                    self.parked = replace(
+                        self.plan.frame,
+                        pose=self.live.pose,
+                        meta={},
+                        pose_source="last_known",
+                    )
                 self.live = None
                 self.changed = True
             if self.changed:
                 self.changed = False
                 await self._render()
-            if (
-                self.robot.available
-                and self.plan
-                and self.robot.values.get("vacuum") in ("cleaning", "returning")
-                and (not self.plan.frame.contains(self.live) or now - self.at >= 10)
-                and now - self.last_poll >= 10
-            ):
+            if not self.robot.available or not self.plan or now - self.last_poll < 10:
+                return
+            has_pose = self.plan.frame.contains(self.live)
+            moving = state in ("cleaning", "returning")
+            missing_stationary = (
+                state in STATIONARY
+                and not has_pose
+                and self.parked is None
+                and not self.stationary_polled
+            )
+            if missing_stationary or (moving and (not has_pose or now - self.at >= 10)):
                 self.last_poll = now
+                self.stationary_polled = missing_stationary
                 try:
                     await self.request()
                 except HomeAssistantError:
                     _LOGGER.debug("Live map request not confirmed")
 
+    def _display_frame(self):
+        if not self.plan or not self.robot.available:
+            return None
+        frame = self.plan.frame
+        if self.live and self.live.floor != frame.floor:
+            return None
+        if frame.contains(self.live):
+            return self.live
+        state = self.robot.values.get("vacuum")
+        if state in STATIONARY and frame.contains(self.parked):
+            return self.parked
+        if state == "docked":
+            dock = maps.shape_values(frame.meta.get("charger"), 2)
+            if dock:
+                parked = replace(
+                    frame, pose=(*dock, None), meta={}, pose_source="docked"
+                )
+                if frame.contains(parked):
+                    return parked
+        return self.live
+
     async def _render(self):
-        live = (
-            self.live
-            if self.plan and self.live and self.live.floor == self.plan.frame.floor
-            else None
-        )
-        args = (self.plan, live, self.trail.runs.copy())
+        display = self._display_frame()
+        trail = self.trail.runs.copy() if display is self.live and display else []
+        args = (self.plan, display, trail)
         run = self.hub.hass.async_add_executor_job
         self.image = await run(maps.render, *args) if self.plan else None
         self.rendered_plan = self.plan if self.image else None

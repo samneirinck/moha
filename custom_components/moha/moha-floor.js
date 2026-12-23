@@ -48,7 +48,8 @@
           <button id="in" aria-label="Zoom in">+</button>
         </nav>
         <nav id="options" hidden></nav>
-        <small hidden></small>
+        <small id="heat-legend" hidden></small>
+        <small id="position-note" hidden></small>
         <label hidden>Trail <input type="range" min="0" max="100" value="100" aria-label="Trail position"><output>Live</output></label>`;
       this.canvas = root.querySelector('canvas');
       this.ctx = this.canvas.getContext('2d');
@@ -163,7 +164,11 @@
       }
       this.slider.parentElement.hidden = this.length < 2 || !this.layers.has('Path');
       this.refreshWifi.hidden = !!this.data.wifi;
-      const legend = this.shadowRoot.querySelector('small');
+      const note = this.shadowRoot.getElementById('position-note');
+      note.textContent = this.scene.position_source === 'last_known' ? 'Last reported robot position'
+        : this.scene.position_source === 'docked' ? 'Robot shown at saved dock location' : '';
+      note.hidden = !note.textContent;
+      const legend = this.shadowRoot.getElementById('heat-legend');
       legend.hidden = !this.heat;
       legend.textContent = this.heat === 'dirt' ? 'Teal: cleaned · Orange: dirt detected' : 'Gray: unreachable · Red: weak → Green: strong';
     }
@@ -275,7 +280,8 @@
       cancelAnimationFrame(this.animation);
       const start=this.position, at=performance.now();
       this.followTrail = false;
-      if (!target || !start || start.every((n,i) => n === target[i]) || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      if (!target || !start || target[2] == null || start[2] == null
+        || start.every((n,i) => n === target[i]) || matchMedia('(prefers-reduced-motion: reduce)').matches) {
         this.position=target;
         this.draw();
         return;
@@ -379,8 +385,13 @@
       }
       if(robot) {
         const [x,y]=point(robot);
-        c.save(); c.translate(x,y); c.rotate(this.angle+robot[2]*Math.PI/180);
-        dot([0,0],9,'#076db9'); polygon([[8,0],[-3,-5],[-1,0],[-3,5]],null,'white'); c.restore();
+        c.save(); c.translate(x,y);
+        dot([0,0],9,scene.position_source === 'last_known' ? '#58758b' : '#076db9');
+        if (robot[2] != null) {
+          c.rotate(this.angle+robot[2]*Math.PI/180);
+          polygon([[8,0],[-3,-5],[-1,0],[-3,5]],null,'white');
+        }
+        c.restore();
       }
     }
   }
