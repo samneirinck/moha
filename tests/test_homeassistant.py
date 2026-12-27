@@ -142,7 +142,12 @@ async def test_live(hass, tmp_path, caplog):
             result = []
             for p in request["params"]:
                 value = 65 if p["siid"] == 7 else 0
-                if (p["siid"], p["piid"]) == FAN:
+                key = (p["siid"], p["piid"])
+                if key == (2, 1):
+                    value = 6
+                elif key == (3, 1):
+                    value = 76
+                elif key == FAN:
                     if request["method"] == "set_properties":
                         fan_speeds[p["did"]] = p["value"]
                     value = fan_speeds.get(p["did"], 0)
@@ -168,6 +173,7 @@ async def test_live(hass, tmp_path, caplog):
     await hass.async_block_till_done()
     assert entry.state == config_entries.ConfigEntryState.LOADED
     assert await asyncio.wait_for(replies.get(), 2) == ("/result/123/", {"id": 5})
+    await hass.services.async_call("moha", "start_mqtt_capture", {}, blocking=True)
     await asyncio.sleep(0.7)
     await send(
         hass,
@@ -243,6 +249,20 @@ async def test_live(hass, tmp_path, caplog):
             body["result"]["urls"][0]["url"], data=b"invalid"
         ) as response:
             assert response.status == 400
+        await send(hass, 456, "_sync.gen_tmp_presigned_url", {"indexes": [0]})
+        _, live = await asyncio.wait_for(replies.get(), 2)
+        live_url = live["result"]["urls"][0]["url"]
+        async with session.put(live_url, data=b"live-map-frame") as response:
+            assert response.status == 200
+    await hass.services.async_call("moha", "stop_mqtt_capture", {}, blocking=True)
+    captured = (tmp_path / ".storage/moha-mqtt-capture.jsonl").read_text()
+    records = [json.loads(line) for line in captured.splitlines()]
+    assert any(r.get("topic", "").startswith("/status/123/") for r in records)
+    assert any(
+        r["source"] == "live_map_upload" and r["payload"] == "live-map-frame"
+        for r in records
+    )
+    assert url not in captured and live_url not in captured
     assert (tmp_path / "uploads/456/9").read_bytes() == raw
     assert "upload_indexes=[8, 9]" in caplog.text
     assert "Stored upload for robot 456 index 9" in caplog.text
@@ -257,15 +277,20 @@ async def test_live(hass, tmp_path, caplog):
     assert set(entry.runtime_data.robots) == {"123", "456", "-7"}
     assert len(hass.states.async_all("vacuum")) == 2
     await until(lambda: entry.runtime_data.robots["456"].floor.rooms)
+    # Reload restores entities by querying known robots, without a new push or pair.
+    battery = entity(hass, "sensor", 456, "battery")
+    await until(lambda: hass.states.get(battery).state == "76")
+    assert hass.states.get(second).state == "docked"
     options = await entries.options.async_init(entry.entry_id)
     assert "hidden_rooms" in options["data_schema"].schema
     await entries.options.async_configure(
         options["flow_id"], {"uploads": False, "valetudo": True}
     )
     await hass.async_block_till_done()
-    await until(
+    camera = await until(
         lambda: er.async_get(hass).async_get_entity_id("vacuum", "mqtt", "moha_map_456")
     )
+    await until(lambda: (state := hass.states.get(camera)) and state.state == "docked")
     assert entry.runtime_data.export
     published = {}
 

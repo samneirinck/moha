@@ -13,6 +13,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.loader import async_get_integration
 from homeassistant.setup import async_when_setup
 
+from .capture import Capture
 from .hub import Hub, broker_key, clear_exports
 from .profile import DOMAIN
 from .scene import SceneView
@@ -53,7 +54,9 @@ async def async_setup(hass: HomeAssistant, config):
 
     async_when_setup(hass, "frontend", register_card)
     hass.http.register_view(SceneView())
-    view = hass.data[DOMAIN] = UploadView(hass)
+    capture = Capture(hass)
+    capture.register()
+    view = hass.data[DOMAIN] = UploadView(hass, capture)
     hass.http.register_view(view)
     return True
 

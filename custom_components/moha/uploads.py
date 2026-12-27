@@ -46,8 +46,9 @@ class UploadView(HomeAssistantView):
     requires_auth = False
     max_body_size = MAX_BYTES + 1
 
-    def __init__(self, hass):
+    def __init__(self, hass, capture):
         self.hass = hass
+        self.capture = capture
         self.grants: dict[str, Grant] = {}
         self.slots = asyncio.Semaphore(8)
 
@@ -143,6 +144,8 @@ class UploadView(HomeAssistantView):
                     _LOGGER.debug("Rejected invalid saved-map upload for robot %s", did)
                     raise web.HTTPBadRequest(text="Invalid saved map") from err
                 self.grants.pop(token, None)
+                if int(index) < 8:
+                    self.capture.upload(did, index, data)
                 _LOGGER.debug(
                     "Stored upload for robot %s index %s (%s bytes)",
                     did,

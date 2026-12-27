@@ -19,6 +19,7 @@ from .protocol import compact, integer, unpack
 _LOGGER = logging.getLogger(__name__)
 TTL = 25
 STATIONARY = ("idle", "paused")
+CLEANING_TASKS = (1, 2, 3, 4, 24)  # Automatic, zone, room, spot, summoned.
 LIVE_INPUT = '{"req_type":1,"frame_type":"I","force_type":1}'
 
 
@@ -122,7 +123,9 @@ class Floor:
         self.ref_at = 0
         self.changed = False
         self.last_poll = 0
-        self.clear()
+        self.trail_floor = None
+        self.trail = maps.Trail()
+        self.clear_live()
         self.cleared = 0  # Accept the first frame that triggered discovery.
         self.lock = asyncio.Lock()
 
@@ -130,26 +133,39 @@ class Floor:
     def rooms(self):
         return self.plan.rooms if self.plan else {}
 
-    def clear(self):
+    def clear_live(self):
         self.live = self.parked = None
         self.stationary_polled = False
-        self.trail_floor = None
         self.at = 0
         self.cleared = time.monotonic()
         self.slot = None
+        self.changed = True
+
+    def reset_trail(self):
+        self.trail_floor = None
         self.trail = maps.Trail()
         self.changed = True
 
+    def task(self, code):
+        # Task status distinguishes a new run from resuming after a pause or
+        # a trip to the dock, even if the reported vacuum activity is unchanged.
+        if code in CLEANING_TASKS and self.robot.values.get("task_status_code") == 0:
+            self.reset_trail()
+
     def activity(self, state):
         if state == "docked":
-            self.clear()
-        else:
-            if state not in STATIONARY:
-                self.parked = None
-            self.stationary_polled = False
-            if state in ("idle", "error"):
-                self.trail = maps.Trail()
-            self.changed = True
+            self.clear_live()
+            return
+        if (
+            state == "cleaning"
+            and self.robot.values.get("task_status_code") is None
+            and self.robot.values.get("vacuum") in ("idle", "docked", "error")
+        ):
+            self.reset_trail()
+        if state not in STATIONARY:
+            self.parked = None
+        self.stationary_polled = False
+        self.changed = True
 
     async def map_command(self, name, params):
         plan = self.plan
@@ -330,11 +346,21 @@ class Floor:
             return
         if when < max(self.at, self.cleared) or time.monotonic() - when >= TTL:
             return
-        if self.trail_floor != live.floor:
-            self.trail = maps.Trail()
-            self.trail_floor = live.floor
-        if self.robot.values.get("vacuum") not in ("idle", "docked", "error"):
-            self.trail.observe(live)
+        state = self.robot.values.get("vacuum")
+        if self.robot.values.get("task_status_code") != 0 and state not in (
+            "idle",
+            "docked",
+            "error",
+        ):
+            if self.trail_floor != live.floor:
+                self.reset_trail()
+                self.trail_floor = live.floor
+            walkable = (
+                self.plan.walkable
+                if state == "cleaning" and self.plan and self.plan.frame.contains(live)
+                else None
+            )
+            self.trail.observe(live, walkable)
         if self.plan and live.floor == self.plan.frame.floor:
             for field, attr in (("decmap", "dirt"), ("whm", "wifi")):
                 layer = live.meta.get(field)
@@ -445,7 +471,11 @@ class Floor:
 
     async def _render(self):
         display = self._display_frame()
-        trail = self.trail.runs.copy() if display is self.live and display else []
+        trail = (
+            self.trail.runs.copy()
+            if self.plan and self.trail_floor == self.plan.frame.floor
+            else []
+        )
         args = (self.plan, display, trail)
         run = self.hub.hass.async_add_executor_job
         self.image = await run(maps.render, *args) if self.plan else None

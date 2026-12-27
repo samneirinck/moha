@@ -15,10 +15,10 @@ from custom_components.moha import maps, scene, valetudo
 from custom_components.moha.floor import TTL, Floor, parse_rooms
 
 
-def frame(kind=b"I", seq=1, *, pixels=None, **meta):
+def frame(kind=b"I", seq=1, *, pixels=None, pose=(25, 25), stream=5, **meta):
     w, h = (3, 2) if kind == b"I" else (0, 0)
     header = struct.pack(
-        "<HHchhhhhhHHHhh", 5, seq, kind, 25, 25, 45, 0, 0, 0, 50, w, h, 0, 0
+        "<HHchhhhhhHHHhh", stream, seq, kind, *pose, 45, 0, 0, 0, 50, w, h, 0, 0
     )
     if pixels is None:
         pixels = bytes([1, 1, 2, 128, 2, 0]) if w else b""
@@ -69,6 +69,42 @@ def test_native_and_export():
     }
     assert not plan.frame.contains(maps.decode_frame(frame(b"P", curid=4)))
     assert not plan.frame.contains(maps.decode_frame(frame(b"P", nr=True)))
+
+
+def test_large_reported_trail_keeps_the_start():
+    trail = maps.Trail()
+    trail.observe(maps.decode_frame(frame(tr="M0,0" + "L1,0" * 9000)))
+    assert len(trail.runs[0]) == 9001
+    assert trail.runs[0][0] == (0, 0)
+    assert trail.runs[0][-1] == (9000, 0)
+
+
+@pytest.mark.parametrize(
+    ("seq", "stamp", "stream", "pose"),
+    [
+        (3, 4000, 5, (30, 20)),
+        (2, 8000, 5, (30, 20)),
+        (2, 4000, 6, (30, 20)),
+        (2, 4000, 5, (1270, 20)),
+    ],
+)
+def test_no_sampled_line_across_frame_gaps(seq, stamp, stream, pose):
+    trail = maps.Trail()
+    frames = [
+        frame(b"P", timestamp_ms=1000, pose=(10, 20), tr=""),
+        frame(b"P", seq, timestamp_ms=stamp, stream=stream, curid=5, pose=pose, tr=""),
+    ]
+    for raw in frames:
+        trail.observe(maps.decode_frame(raw), lambda a, b: True)
+    assert not trail.runs
+
+
+def test_pose_samples_do_not_cross_a_wall_or_hidden_room():
+    raw = frame(pixels=bytes([1, 0x80, 2, 1, 2, 2]))
+    plan = maps.saved_map(json.dumps({"mapstr": [{"map": raw, "angle": 90}]}).encode())
+    assert not plan.walkable((10, 20), (110, 20))
+    assert plan.walkable((10, 70), (110, 70))
+    assert not plan.hiding({"2"}).walkable((10, 70), (110, 70))
 
 
 def test_export_carpet_shapes():
@@ -224,6 +260,72 @@ async def test_idle_position_survives_live_overlay_expiry(floor_display):
     await floor.refresh()
     assert display(floor)[1] == []
     assert floor.parked is None
+
+
+@pytest.mark.asyncio
+async def test_sparse_robot_trace_includes_interior_passes(floor_display):
+    floor = floor_display
+    floor.robot.values.update(vacuum="cleaning", task_status_code=1)
+    await floor.refresh()
+    for seq, (pose, tr) in enumerate(
+        [
+            ((10, 20), "M10,10L0,10"),
+            ((35, 20), ""),
+            ((35, 40), "l35,30"),
+            ((10, 40), ""),
+        ],
+        1,
+    ):
+        raw = frame(b"P", seq, pose=pose, tr=tr, timestamp_ms=seq * 3000)
+        await floor.accept(raw, time.monotonic())
+    await floor.refresh()
+    trace = [(10, 10), (10, 20), (35, 20), (35, 30), (35, 40), (10, 40)]
+    assert floor.trail.runs == [trace]
+    projected = [floor.plan.project(p) for p in trace]
+    native, _ = display(floor)
+    assert ["path", [list(p) for p in projected]] in native["shapes"]
+    _, payload = floor.robot.export.await_args.args
+    assert any(
+        e["type"] == "path" for e in json.loads(zlib.decompress(payload))["entities"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_completed_trail_survives_without_live_position(floor_display):
+    floor = floor_display
+    values = floor.robot.values
+    values.update(vacuum="cleaning", task_status_code=1)
+    await floor.accept(frame(b"P", tr="M10,20L15,5"), time.monotonic())
+    await floor.refresh()
+    trail = floor.trail.runs.copy()
+    assert trail
+
+    floor.task(6)  # Paused and resumed, not a new task.
+    values["task_status_code"] = 6
+    floor.task(1)
+    assert floor.trail.runs == trail
+
+    floor.task(0)
+    values["task_status_code"] = 0
+    await floor.accept(frame(b"P", seq=2, tr="M25,25L10,10"), time.monotonic())
+    assert floor.trail.runs == trail
+    for state in ("idle", "error", "docked"):
+        floor.activity(state)
+        values["vacuum"] = state
+        floor.at = time.monotonic() - TTL - 1
+        await floor.refresh()
+        assert floor.live is None
+        assert ["path", [[80, 140], [75, 125]]] in display(floor)[0]["shapes"]
+        _, payload = floor.robot.export.await_args.args
+        assert "path" in {
+            e["type"] for e in json.loads(zlib.decompress(payload))["entities"]
+        }
+
+    floor.task(3)  # A new room clean replaces the previous task's trail.
+    values["task_status_code"] = 3
+    await floor.refresh()
+    assert not floor.trail.runs
+    assert not any(kind == "path" for kind, _ in display(floor)[0]["shapes"])
 
 
 @pytest.mark.asyncio
