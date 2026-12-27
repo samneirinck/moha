@@ -45,6 +45,16 @@
       "invalid_discovery": "The message was not a live MOVA or Dreame robot announcement."
     }
   },
+  "services": {
+    "start_mqtt_capture": {
+      "name": "Start MQTT capture",
+      "description": "Record raw incoming Moha MQTT packets and live map uploads to a local JSONL file. This replaces the previous capture and may include private floor plans."
+    },
+    "stop_mqtt_capture": {
+      "name": "Stop MQTT capture",
+      "description": "Stop recording and flush the local capture file."
+    }
+  },
   "options": {
     "step": {
       "init": {

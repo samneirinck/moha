@@ -91,7 +91,6 @@ class Hub:
                 self.robots[did] = Robot(self, did, **info)
         off = self.entry.async_on_unload
         off(self.close)
-        off(mqtt.async_subscribe_connection_status(self.hass, self.connection))
         off(
             await mqtt.async_subscribe(
                 self.hass, "/recv/+/#", self.receive, qos=1, encoding=None
@@ -104,8 +103,11 @@ class Hub:
                 )
             )
         off(async_track_time_interval(self.hass, self.scan, timedelta(seconds=5)))
+        # Install reply subscriptions before starting any reconnect snapshot.
+        off(mqtt.async_subscribe_connection_status(self.hass, self.connection))
         self.connection(mqtt.is_connected(self.hass))
-        self.scan(None)
+        if not self.connected:
+            self.scan(None)
 
     @callback
     def scan(self, now):
@@ -119,11 +121,14 @@ class Hub:
 
     @callback
     def connection(self, connected):
-        self.connected = (
-            connected and broker_key(self.hass) == self.entry.data["broker"]
-        )
+        connected = connected and broker_key(self.hass) == self.entry.data["broker"]
+        if connected == self.connected:
+            return
+        self.connected = connected
         for robot in self.robots.values():
-            robot.connection(self.connected)
+            robot.connection(connected)
+        if connected:
+            self.scan(None)
 
     async def publish(self, topic, payload, retain=False):
         if not self.connected:
@@ -163,6 +168,7 @@ class Hub:
 
     @callback
     def receive(self, msg):
+        self.uploads.capture.mqtt(msg)
         debug_received(msg)
         if msg.retain or not self.connected:
             return
@@ -188,11 +194,9 @@ class Hub:
             reply = self.uploads.offer(event, robot.floor.directory)
         if reply:
             self.spawn(self.publish(f"/result/{event.did}/", compact(reply)))
-        if event.channel == "pair" and robot.vacuum:
-            robot.start_snapshot()
-        elif (
-            event.channel == "status"
-            and event.method == "properties_changed"
-            and robot.vacuum
-        ):
-            robot.push(event.params, when)
+        if robot.vacuum:
+            if event.channel == "pair" or robot.snapshot_incomplete:
+                # A late robot can wake up after the bounded startup retries.
+                robot.start_snapshot()
+            if event.channel == "status" and event.method == "properties_changed":
+                robot.push(event.params, when)

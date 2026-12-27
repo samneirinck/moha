@@ -22,7 +22,7 @@ This is a display and export filter, **not a no-go zone or a privacy boundary**.
 
 ## Interactive card layers
 
-The [Moha card](../README.md#dashboard-card) loads a snapshot through Home Assistant with the same read permissions as the Saved map image. The browser uses the actual room grid for selection. It interpolates between reported robot positions and headings; it does not predict the next route. The trail slider follows the available points, not elapsed time. It is not a permanent history of previous tasks.
+The [Moha card](../README.md#dashboard-card) loads a snapshot through Home Assistant with the same read permissions as the Saved map image. The browser uses the actual room grid for selection. It interpolates between reported robot positions and headings; it does not predict the next route. When a cleaning update omits the detailed trail, Moha can join nearby positions from consecutive updates over visible floor cells. Missing updates still leave gaps. The trail slider follows the available points, not elapsed time. The last cleaning path stays visible after the robot finishes or docks, until a new cleaning task starts. The path is kept in memory, not saved across Home Assistant restarts.
 
 The 3D view projects available wall segments and furniture footprints at illustrative heights. **Turn** changes the viewing angle without editing the saved map. Layer switches only change the display, not robot behavior.
 
@@ -33,6 +33,10 @@ The 3D view projects available wall segments and furniture footprints at illustr
 Enable debug logging on the Moha integration in Home Assistant and check **Settings → System → Logs**. To capture initial onboarding, set `custom_components.moha` to `debug` in Home Assistant’s `logger` configuration before adding the integration. Debug logs summarize every received MQTT packet on Moha’s subscriptions, including ignored and malformed packets. For a saved map, look for the request, an upload URL request for index `9`, and `Stored upload`. A robot acknowledgement alone does not mean the file arrived.
 
 The summaries include MQTT topics and robot IDs, but not raw payloads, map contents, passwords or upload tokens. Turn debug logging off when finished.
+
+To diagnose a missing cleaning path, run `moha.start_mqtt_capture` in **Developer Tools → Actions** before starting the clean. Reproduce the issue, then run `moha.stop_mqtt_capture`. These admin-only actions record the MQTT packets Moha receives and any live map uploads in `.storage/moha-mqtt-capture.jsonl` under the Home Assistant configuration directory (usually `/config`). Normal debug logging is not required.
+
+The capture stops after two hours or 32 MiB at most; starting a new one replaces the previous file. Each line contains a timestamp and the original payload (`payload` for UTF-8 or `payload_base64` for binary). Large payloads may be omitted and the final record reports any dropped messages. Raw captures can contain floor plans, device IDs and other private data. Review before sharing and delete the file when you no longer need it.
 
 ## Optional MQTT Vacuum Camera
 

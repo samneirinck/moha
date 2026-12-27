@@ -195,9 +195,49 @@ async def test_bootstrap(device, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_reconnect_retries_snapshot_and_republishes_unchanged_telemetry(
+    device, monkeypatch
+):
+    monkeypatch.setattr(robot, "STARTUP_DELAY", 0)
+    monkeypatch.setattr(robot, "SNAPSHOT_RETRY_DELAY", 0)
+    device.hub.spawn = asyncio.create_task
+    device.hub.discovery_prefix = "homeassistant"
+    device.hub.export = True
+    device.values.update(battery=80, vacuum="docked")
+    requested = []
+
+    async def read(keys):
+        requested.append(keys)
+        if len(requested) == 1:
+            raise HomeAssistantError("Robot has not reconnected yet")
+        return {
+            key: value
+            for key, value in {(2, 1): 6, (3, 1): 80, VOLUME: 65}.items()
+            if key in keys
+        }
+
+    device.rpc.read = read
+    device.connection(True)
+    await device.snapshot
+    await asyncio.sleep(0)
+    assert not device.snapshot_incomplete
+    assert requested[0] == requested[1]
+    assert [key for batch in requested[1:] for key in batch] == list(PROPERTIES)
+    assert device.values["volume"] == 65
+    published = {
+        call.args[0]: call.args[1] for call in device.hub.publish.await_args_list
+    }
+    assert published["moha-map/123/state"] == '{"state":"docked"}'
+    assert published["moha-map/123/BatteryStateAttribute/level"] == "80"
+    assert "homeassistant/vacuum/moha_map_123/config" in published
+    assert all(call.kwargs["retain"] for call in device.hub.publish.await_args_list)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("local_map", [False, True])
 async def test_startup_map_with_incomplete_snapshot(device, monkeypatch, local_map):
     monkeypatch.setattr(robot, "STARTUP_DELAY", 0)
+    monkeypatch.setattr(robot, "SNAPSHOT_RETRY_DELAY", 0)
 
     async def executor(fn, *args):
         return fn(*args)
@@ -212,6 +252,8 @@ async def test_startup_map_with_incomplete_snapshot(device, monkeypatch, local_m
 
     await device._snapshot()
 
+    assert device.snapshot_incomplete
+    assert device.rpc.read.await_count == robot.SNAPSHOT_ATTEMPTS
     if local_map:
         assert device.floor.rooms == {"1": "Study", "2": "Kitchen"}
         device.rpc.action.assert_not_awaited()

@@ -222,6 +222,28 @@ class Plan:
             return False
         return not self.mask.crop((left, top, right, bottom)).getbbox()
 
+    def walkable(self, a, b):
+        """Check a short segment between reported poses against the visible grid."""
+        start, end = self.project(a), self.project(b)
+        if start is None or end is None or not self.visible(start, end):
+            return False
+        x, y = start
+        dx, dy = end[0] - x, end[1] - y
+        grid = self.frame.grid
+        width, height = self.cells.size
+        steps = max(1, math.ceil(2 * max(abs(dx), abs(dy)) / grid))
+        return all(
+            0
+            < self.cells.getpixel(
+                (
+                    min(width - 1, int((x + dx * (i / steps)) // grid)),
+                    min(height - 1, int((y + dy * (i / steps)) // grid)),
+                )
+            )
+            < 255
+            for i in range(steps + 1)
+        )
+
     def unproject(self, u, v):
         """Map image coordinates in ten-thousandths to robot millimetres."""
         f = self.frame
@@ -394,28 +416,27 @@ def geometry(plan, live, trail):
         projected = [plan.project(p) for p in points]
         if None not in projected and plan.visible(*projected):
             yield kind, projected
-    if live:
-        for path in trail:
-            run = []
-            for point in path:
-                xy = plan.project(point)
-                visible = xy is not None and plan.visible(xy)
-                if not visible or (run and not plan.visible(run[-1], xy)):
-                    if len(run) > 1:
-                        yield "path", run
-                    run = []
-                if visible:
-                    run.append(xy)
-            if len(run) > 1:
-                yield "path", run
-        if plan.frame.contains(live):
-            point = plan.project(live.pose)
-            if plan.visible(point):
-                yield "robot_position", [point]
+    for path in trail:
+        run = []
+        for point in path:
+            xy = plan.project(point)
+            visible = xy is not None and plan.visible(xy)
+            if not visible or (run and not plan.visible(run[-1], xy)):
+                if len(run) > 1:
+                    yield "path", run
+                run = []
+            if visible:
+                run.append(xy)
+        if len(run) > 1:
+            yield "path", run
+    if plan.frame.contains(live):
+        point = plan.project(live.pose)
+        if plan.visible(point):
+            yield "robot_position", [point]
 
 
 def paths(text):
-    if not isinstance(text, str) or len(text) > 32768:
+    if not isinstance(text, str) or len(text) > 256 << 10:
         return []
     runs = []
     pos = 0
@@ -436,27 +457,69 @@ class Trail:
     def __init__(self):
         self.runs = []
         self.last = None
+        self.last_added = False
 
-    def observe(self, frame):
+    def observe(self, frame, walkable=None):
         text = frame.meta.get("tr")
+        text = text if isinstance(text, str) else ""
+        stamp = number(frame.meta.get("timestamp_ms")) or 0
+        stream = (frame.floor, frame.stream)
+        pose = frame.pose[:2] if walkable and frame.pose else None
+        adjacent = False
+        old_stamp, old_pose = 0, None
+        if self.last:
+            old_stream, old_seq, old_stamp, old_text, old_pose = self.last
+            if stream == old_stream:
+                if (stamp and old_stamp > stamp) or (
+                    frame.sequence == old_seq
+                    and stamp == old_stamp
+                    and text == old_text
+                ):
+                    return
+                adjacent = frame.sequence == (old_seq + 1) % 65536
+
         incoming = paths(text)
+        # Some V50 passes report motion but no line ('tr' is empty or just a
+        # continuation point). Use nearby, consecutive poses on known floor
+        # cells; never fill in a missing frame or extrapolate from one point.
+        sampled = (
+            adjacent
+            and old_pose
+            and pose
+            and old_pose != pose
+            and old_stamp
+            and 0 < stamp - old_stamp <= 6000
+            and (
+                not text
+                or (
+                    text.startswith("l")
+                    and len(incoming) == 1
+                    and len(incoming[0]) == 1
+                )
+            )
+        )
+        if sampled:
+            points = [old_pose, *(incoming[0] if incoming else []), pose]
+            edges = [(a, b) for a, b in zip(points, points[1:]) if a != b]
+            sampled = sum(math.dist(a, b) for a, b in edges) <= 1200 and all(
+                walkable(a, b) for a, b in edges
+            )
+            if sampled:
+                incoming = [[edges[0][0], *(b for _, b in edges)]]
+
+        if incoming and adjacent and self.last_added:
+            tail = self.runs[-1][-1]
+            head = incoming[0][0]
+            if (sampled and tail == head) or (
+                not sampled and text.startswith("l") and math.dist(tail, head) <= 250
+            ):
+                incoming[0] = self.runs.pop() + incoming[0][int(tail == head) :]
+        self.last = stream, frame.sequence, stamp, text, pose
+        self.last_added = bool(incoming)
         if not incoming:
             return
-        stamp = number(frame.meta.get("timestamp_ms")) or 0
-        if self.last:
-            stream, seq, prev, old = self.last
-            if stream == frame.stream:
-                if (stamp and prev > stamp) or (frame.sequence == seq and text == old):
-                    return
-                if (
-                    text.startswith("l")
-                    and frame.sequence == (seq + 1) % 65536
-                    and math.dist(self.runs[-1][-1], incoming[0][0]) <= 250
-                ):
-                    incoming[0] = self.runs.pop() + incoming[0]
-        self.last = frame.stream, frame.sequence, stamp, text
-        self.runs = (self.runs + incoming)[-512:]
-        extra = sum(map(len, self.runs)) - 8192
+        self.runs = (self.runs + incoming)[-4096:]
+        extra = sum(map(len, self.runs)) - 65536
         while extra > 0:
             run = self.runs.pop(0)
             if extra < len(run):

@@ -21,6 +21,7 @@ from .profile import (
     MOP_PAD_ATTACHED,
     PROPERTIES,
     SETTINGS,
+    TASK,
     V50,
     VOLUME,
 )
@@ -36,6 +37,8 @@ STATION = {
     "empty_dust": None,
 }
 STARTUP_DELAY = 4  # Robots subscribe to /ctrl/ shortly after dev_start.
+SNAPSHOT_RETRY_DELAY = 5
+SNAPSHOT_ATTEMPTS = 3
 
 
 class Robot:
@@ -52,6 +55,7 @@ class Robot:
         self.listeners = defaultdict(set)
         self.revision = defaultdict(int)
         self.snapshot = None
+        self.snapshot_incomplete = False
         self.command_lock = asyncio.Lock()
         self.pending = None
         self.last_locate = -float("inf")
@@ -84,7 +88,7 @@ class Robot:
                 self.snapshot.cancel()
                 self.snapshot = None
             if self.floor:
-                self.floor.clear()
+                self.floor.clear_live()
         elif self.vacuum:
             self.start_snapshot()
             if self.floor:
@@ -109,17 +113,27 @@ class Robot:
     async def _snapshot(self):
         before = self.revision.copy()
         await asyncio.sleep(STARTUP_DELAY)
+        self.snapshot_incomplete = not await self._read_snapshot(before)
+        if self.floor:
+            await self.floor.request_missing()
+
+    async def _read_snapshot(self, before):
         for keys in batched(self.fields, 12):
-            try:
-                values = await self.rpc.read(keys)
-            except HomeAssistantError:
-                _LOGGER.debug("Incomplete snapshot for %s", self.did)
-                break
+            # After a broker restart, MQTT can be available before the robot is.
+            # Retry reads only; don't repeat successful batches or any actions.
+            for attempt in range(SNAPSHOT_ATTEMPTS):
+                try:
+                    values = await self.rpc.read(keys)
+                    break
+                except HomeAssistantError:
+                    if attempt == SNAPSHOT_ATTEMPTS - 1:
+                        _LOGGER.debug("Incomplete snapshot for %s", self.did)
+                        return False
+                    await asyncio.sleep(SNAPSHOT_RETRY_DELAY)
             for key, raw in values.items():
                 if self.revision[key] == before.get(key, 0):
                     self.update(key, raw)
-        if self.floor:
-            await self.floor.request_missing()
+        return True
 
     def push(self, params, when):
         for key, raw in properties(params, self.did, push=True).items():
@@ -134,8 +148,11 @@ class Robot:
             return False
         name = self.fields[key][0]
         self.revision[key] += 1
-        if self.floor and name == "vacuum" and self.values.get(name) != value:
-            self.floor.activity(value)
+        if self.floor:
+            if name == "vacuum" and self.values.get(name) != value:
+                self.floor.activity(value)
+            elif key == TASK:
+                self.floor.task(value)
         if self.floor and self.hub.export and name in valetudo.TOPICS:
             if name == "vacuum":
                 self.hub.spawn(self.export("state", compact({"state": value})))
